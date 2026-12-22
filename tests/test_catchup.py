@@ -142,6 +142,7 @@ class ParseDiff(unittest.TestCase):
         self.assertEqual(f["path"], "a.py")
         self.assertEqual(f["added"], [(2, "two"), (12, "new"), (13, "newer")])
         self.assertEqual(f["removed"], 1)
+        self.assertEqual(f["removed_lines"], ["old"])
 
     def test_a_removed_line_that_looks_like_a_file_header_stays_content(self):
         # Removing the SQL comment "-- a/x" produces the diff line "--- a/x".
@@ -203,6 +204,18 @@ class Classify(unittest.TestCase):
             "src/auth/test_session.py": "tests",
             "README.md": "docs",
             "src/auth/session.ts": "code",
+            # Found on real repos: a model.py in an ML library is code, app code under docs/ is code,
+            # spec/ holds API specs as often as tests, and prose wins over the folder it sits in.
+            "src/peft/tuners/lora/model.py": "code",
+            "apps/docs/features/ui/Button.tsx": "code",
+            "apps/docs/spec/api_v1_openapi.json": "config",
+            "apps/docs/content/guides/schema/intro.mdx": "docs",
+            "releasenotes/notes/add-f1-1234.yaml": "docs",
+            "pydoc/evaluators_api.yml": "config",
+            "spec/models/user_spec.rb": "tests",
+            "requirements.txt": "dependencies",
+            "docker-compose.yml": "infra",
+            "examples/user-management/README.MD": "docs",
         }
         for path, want in cases.items():
             self.assertEqual(self.mod.area(path), want, path)
@@ -229,7 +242,432 @@ class Classify(unittest.TestCase):
         self.assertEqual([line for _, line, _ in hints["algorithms"]], [4, 7, 12])
 
 
+    def test_a_bare_token_is_not_a_security_hint(self):
+        added = [(1, "tokens = text.split()"), (2, "access_token = request.headers['x']"), (3, "api_key = env.KEY")]
+        hints = self.mod.hints([{"path": "src/a.py", "added": added}])
+        self.assertEqual([line for _, line, _ in hints["security"]], [2, 3])
+
+    def test_hints_mark_copies_and_in_place_changes(self):
+        added = [(5, "delta.mul_(scale)"), (6, "state = copy.deepcopy(self._data)"), (7, "self.__init__(x)")]
+        hints = self.mod.hints([{"path": "src/a.py", "added": added}])
+        self.assertEqual([line for _, line, _ in hints["copying and mutation"]], [5, 6])
+
+    def test_config_and_data_files_give_no_hints(self):
+        files = [{"path": "apps/docs/spec/api.json", "added": [(1, '"token": "cache"')]}]
+        self.assertEqual(self.mod.hints(files), {})
+
+    def test_removed_lines_that_carried_a_decision_are_hinted(self):
+        files = [{"path": "app/views.py", "added": [], "removed_lines": ["@require_auth", "x = 1"]},
+                 {"path": "tests/test_views.py", "added": [], "removed_lines": ["auth = None"]}]
+        self.assertEqual(self.mod.hints_removed(files), {"security": [("app/views.py", "@require_auth")]})
+
+    def test_assertions_removed_from_tests_are_counted_beside_the_ones_added(self):
+        files = [{"path": "tests/test_agent.py", "added": [(4, "    assert result.exit_reason == 'stopped'")],
+                  "removed_lines": ["    assert result.exit_reason == 'max_steps'", "    x = run()", "expect(y).toBe(1)"]},
+                 {"path": "tests/test_other.py", "added": [(1, "assert z")], "removed_lines": ["x = 1"]},
+                 {"path": "src/agent.py", "added": [], "removed_lines": ["assert x"]}]
+        self.assertEqual(self.mod.removed_asserts(files), [("tests/test_agent.py", 2, 1)])
+
+    def test_a_dependency_whose_first_version_number_changed_is_hinted(self):
+        files = [
+            {"path": "package.json",
+             "added": [(69, '    "supabase": "^3.6.0",'), (70, '    "left-pad": "^1.3.1"'), (3, '  "version": "2.0.0",')],
+             "removed_lines": ['    "supabase": "^2.114.0",', '    "left-pad": "^1.3.0"', '  "version": "1.9.0",']},
+            {"path": "requirements.txt", "added": [(4, "torch>=2.1"), (5, "numpy==2.0.1")],
+             "removed_lines": ["torch>=1.13", "numpy==2.0.0"]},
+            {"path": "go.mod", "added": [(7, "\tgithub.com/x/y v2.0.0")], "removed_lines": ["\tgithub.com/x/y v1.4.2"]},
+            {"path": "app/config.py", "added": [(1, "retries = 3")], "removed_lines": ["retries = 2"]},
+        ]
+        self.assertEqual(self.mod.version_bumps(files), [
+            ("package.json", 69, "supabase", "2.114.0", "3.6.0"),
+            ("requirements.txt", 4, "torch", "1.13", "2.1"),
+            ("go.mod", 7, "github.com/x/y", "1.4.2", "2.0.0"),
+        ])
+
+    def test_a_removed_line_that_only_moved_is_not_hinted(self):
+        files = [{"path": "app/a.py", "added": [(9, "    style = cache[name]")],
+                  "removed_lines": ["style = cache[name]", "@require_auth"]}]
+        self.assertEqual(self.mod.hints_removed(files), {"security": [("app/a.py", "@require_auth")]})
+
+    def test_a_removed_block_is_named_by_its_first_line_with_words(self):
+        body = [(None, "-{"), (None, '-  "source": "/docs/next/:path*",'), (None, "-  x"), (None, "-},")]
+        files = [{"path": "site/vercel.json", "status": "modified", "body": body, "removed": 4, "added": []}]
+        self.assertEqual(self.mod.removed_blocks(files), [("site/vercel.json", None, 4, '"source": "/docs/next/:path*",')])
+
+    def test_release_notes_are_read_before_tests_and_other_docs(self):
+        def f(path, n):
+            return {"path": path, "added": [(i + 1, "x") for i in range(n)], "removed": 0, "removed_lines": []}
+        files = [f("docs/guide.md", 50), f("tests/test_a.py", 30), f("releasenotes/notes/fix-1.yaml", 3)]
+        order = [x["path"] for x in self.mod.reading_order(files)]
+        self.assertEqual(order, ["releasenotes/notes/fix-1.yaml", "tests/test_a.py", "docs/guide.md"])
+
+    def test_a_file_whose_type_changed_is_one_file(self):
+        text = "\n".join([
+            "diff --git a/link b/link", "deleted file mode 100644", "--- a/link", "+++ /dev/null",
+            "@@ -1 +0,0 @@", "-old text",
+            "diff --git a/link b/link", "new file mode 120000", "--- /dev/null", "+++ b/link",
+            "@@ -0,0 +1 @@", "+target",
+        ])
+        (f,) = self.mod.parse_diff(text)
+        self.assertEqual((f["status"], f["removed_lines"], f["added"]), ("modified", ["old text"], [(1, "target")]))
+
+    def test_a_small_change_to_a_workflow_does_not_outrank_code(self):
+        def f(path, added):
+            return {"path": path, "added": [(i + 1, t) for i, t in enumerate(added)], "removed": 0, "removed_lines": []}
+        files = [f(".github/workflows/ci.yml", ["uses: actions/checkout@abc123"]), f("src/core.py", ["cache = {}"] * 30),
+                 f("db/migrations/0002_add.sql", ["ALTER TABLE users ADD COLUMN plan text;"] * 6)]
+        order = [x["path"] for x in self.mod.reading_order(files)]
+        self.assertEqual(order, ["db/migrations/0002_add.sql", "src/core.py", ".github/workflows/ci.yml"])
+
+    def test_blocks_of_removed_lines_are_found_with_where_they_were(self):
+        body = [(None, "@@ -1,9 +1,3 @@"), (1, " plugins:"), (None, "-  - redirects:"), (None, "-      from: /old"),
+                (None, "-      to: /new"), (None, "-      permanent: true"), (2, " theme: classic"),
+                (None, "-x: 1"), (3, "+x: 2")]
+        files = [{"path": "site/config.yml", "status": "modified", "body": body, "removed": 5, "added": [(3, "x: 2")]},
+                 {"path": "tests/test_site.py", "status": "modified", "removed": 4, "added": [],
+                  "body": [(None, "-a"), (None, "-b"), (None, "-c"), (None, "-d")]},
+                 {"path": "site/old_plugin.js", "status": "deleted", "body": [], "removed": 21, "added": []}]
+        self.assertEqual(self.mod.removed_blocks(files),
+                         [("site/old_plugin.js", None, 21, "the whole file"), ("site/config.yml", 2, 4, "- redirects:")])
+
+    def test_reading_order_puts_code_with_hints_first(self):
+        def f(path, added):
+            return {"path": path, "added": [(i + 1, t) for i, t in enumerate(added)], "removed": 0, "removed_lines": []}
+        files = [f("docs/guide.md", ["x"] * 50), f("src/big.py", ["x = 1"] * 40), f("tests/test_a.py", ["x"] * 30),
+                 f("src/small.py", ["cache = {}"]), f("config/app.yaml", ["a: 1"] * 20)]
+        order = [x["path"] for x in self.mod.reading_order(files)]
+        self.assertEqual(order, ["src/small.py", "src/big.py", "config/app.yaml", "tests/test_a.py", "docs/guide.md"])
+
+
 class Diff(RepoCase):
+    def test_diff_lines_carry_the_line_number_of_the_file_as_it_is_now(self):
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("    3 +USER_CACHE = {}", out)
+        self.assertIn("      -    return db.get(request.user_id)", out)
+
+    def test_re_indented_lines_do_not_count_as_added(self):
+        write(self.repo, "app/jobs.py", "a = 1\nb = 2\n")
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "jobs")
+        write(self.repo, "app/jobs.py", "if ready:\n    a = 1\n    b = 2\n")
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("(+1 -0)", out)
+
+    def test_generated_files_are_left_out_and_named(self):
+        body = "// This file is auto-generated. Do not edit.\n" + "".join(f"export type T{i} = string\n" for i in range(40))
+        write(self.repo, "src/api_types.ts", body)
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("generated: src/api_types.ts", out)
+        self.assertNotIn("export type T7", out)
+        self.assertIn("USER_CACHE", out)
+
+    def test_lockfiles_are_named_before_other_noise(self):
+        for i in range(12):
+            write(self.repo, f"img/a{i}.png", "x")
+        write(self.repo, "pnpm-lock.yaml", "lockfileVersion: 9\n")
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("lockfiles: pnpm-lock.yaml", out)
+        self.assertIn("left out as noise: 13", out)
+
+    def test_renames_with_no_text_changes_are_counted_not_listed(self):
+        for name in ("a", "b", "c"):
+            write(self.repo, f"lib/{name}.py", f"def {name}():\n    return 1\n" * 5)
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "lib")
+        os.rename(os.path.join(self.repo, "lib"), os.path.join(self.repo, "core"))
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("3 files changed only in name", out)
+        self.assertNotIn("### core/a.py", out)
+        self.assertIn("files changed: 1 ", out)
+
+    def test_a_deleted_file_is_named_without_printing_its_lines(self):
+        write(self.repo, "app/old.py", "".join(f"line_{i} = {i}\n" for i in range(50)))
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "old")
+        os.remove(os.path.join(self.repo, "app/old.py"))
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("app/old.py", out)
+        self.assertIn("deleted", out)
+        self.assertNotIn("line_30 = 30", out)
+
+    def test_long_lines_are_cut(self):
+        write(self.repo, "app/blob.py", "DATA = '" + "x" * 900 + "'\n")
+        _, out, _ = run(self.repo, "diff")
+        self.assertLess(max(len(line) for line in out.splitlines()), 320)
+
+    def test_commit_messages_in_the_range_are_shown(self):
+        self.session()
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "Cache users in memory", "-m",
+           "Behaviour change: a user record stays stale for the life of the process.\n\nSigned-off-by: t <t@example.com>")
+        _, out, _ = run(self.repo, "diff", "--since", "HEAD~1")
+        self.assertIn("## Commits in this range (1)", out)
+        self.assertRegex(out, r"[0-9a-f]{7,} Cache users in memory")
+        self.assertIn("    Behaviour change: a user record stays stale", out)
+        self.assertNotIn("Signed-off-by", out)
+
+    def test_commits_made_after_a_catch_up_are_shown_in_the_next_one(self):
+        self.session()
+        run(self.repo, "diff")
+        self.decisions()
+        run(self.repo, "record")
+        write(self.repo, "app/extra.py", "x = 1\n")
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "Add the extra module")
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("## Commits in this range (1)", out)
+        self.assertIn("Add the extra module", out)
+        self.assertNotRegex(out, r"[0-9a-f]{7,} first\n")  # the commit from before that catch-up
+
+    def test_uncommitted_work_has_no_commits_section(self):
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        self.assertNotIn("## Commits", out)
+
+    def test_a_first_catch_up_after_the_work_was_committed_says_how_to_include_it(self):
+        self.session()
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "Cache users in memory")
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("NOTHING_CHANGED", out)
+        self.assertIn("--since", out)
+        self.assertRegex(out, r"[0-9a-f]{7,} Cache users in memory")
+
+    LOOP = "def total(items):\n    n = 0\n    for item in items:\n        n += item\n        log(n)\n    return n\n"
+
+    def dedent(self):
+        """A session whose only change moves a line out of a loop."""
+        write(self.repo, "app/calc.py", self.LOOP)
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "calc")
+        write(self.repo, "app/calc.py", self.LOOP.replace("        log(n)", "    log(n)"))
+
+    def test_a_line_that_only_changed_its_indentation_is_named(self):
+        self.dedent()
+        _, out, _ = run(self.repo, "diff")
+        self.assertNotIn("NOTHING_CHANGED", out)
+        self.assertIn("changed only in whitespace", out)
+        self.assertIn("app/calc.py (1)", out)
+        self.assertIn("show --spaces", out)
+
+    def test_whitespace_in_a_doc_is_not_named(self):
+        write(self.repo, "notes.md", "# Notes\n\nsome  text\n")
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "notes")
+        write(self.repo, "notes.md", "# Notes\n\nsome text\n")
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("NOTHING_CHANGED", out)
+
+    def test_show_spaces_prints_lines_that_only_changed_their_indentation(self):
+        self.dedent()
+        run(self.repo, "diff")
+        _, plain, _ = run(self.repo, "show", "app/calc.py")
+        _, spaces, _ = run(self.repo, "show", "--spaces", "app/calc.py")
+        self.assertNotIn("+    log(n)", plain)
+        self.assertIn("    5 +    log(n)", spaces)
+
+    def test_since_a_branch_starts_where_this_branch_left_it(self):
+        sh(self.repo, "branch", "-M", "main")
+        sh(self.repo, "checkout", "-q", "-b", "feature")
+        self.session()
+        sh(self.repo, "commit", "-q", "-a", "-m", "feature work")
+        sh(self.repo, "checkout", "-q", "main")
+        write(self.repo, "app/auth.py", "def check(user):\n    return user.ok\n")
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "main moved on")
+        sh(self.repo, "checkout", "-q", "feature")
+        _, out, _ = run(self.repo, "diff", "--since", "main")
+        self.assertIn("+USER_CACHE = {}", out)
+        self.assertNotIn("app/auth.py", out)
+        self.assertIn("files changed: 1 ", out)
+
+    def test_a_git_config_without_path_prefixes_does_not_break_paths(self):
+        sh(self.repo, "config", "diff.noprefix", "true")
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("[code] app/server.py  modified", out)
+
+    def test_files_left_out_by_folder_name_are_named(self):
+        self.session()
+        write(self.repo, "src/build/gen.py", "x = 1\n")
+        write(self.repo, "logo.png", "not really a picture\n")
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("left out by folder name: src/build/gen.py", out)
+        self.assertNotIn("logo.png", out)
+        _, names, _ = run(self.repo, "show", "--names")
+        self.assertIn("src/build/gen.py  new  +1 -0  (left out as noise)", names)
+
+    def test_show_after_record_reads_the_recorded_range(self):
+        self.session()
+        run(self.repo, "diff")
+        self.decisions()
+        run(self.repo, "record")
+        code, out, _ = run(self.repo, "show", "app/server.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("+USER_CACHE = {}", out)
+
+    def test_a_major_dependency_bump_is_printed_under_hints(self):
+        write(self.repo, "package.json", '{\n  "dependencies": {\n    "supabase": "^2.114.0"\n  }\n}\n')
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "deps")
+        write(self.repo, "package.json", '{\n  "dependencies": {\n    "supabase": "^3.6.0"\n  }\n}\n')
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("### dependency versions whose first number changed", out)
+        self.assertIn("package.json:3  supabase 2.114.0 -> 3.6.0", out)
+
+    def test_a_commit_message_that_is_cut_says_so(self):
+        self.session()
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "Cache users", "-m", "\n".join(f"reason {i}" for i in range(20)))
+        _, out, _ = run(self.repo, "diff", "--since", "HEAD~1")
+        self.assertIn("    reason 13", out)
+        self.assertNotIn("    reason 14", out)
+        self.assertIn("    ... 6 more lines", out)
+
+    def test_a_long_line_that_did_not_change_does_not_make_a_file_partial(self):
+        write(self.repo, "app/long.py", "A = '" + "x" * 400 + "'\nB = 1\n")
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "long")
+        write(self.repo, "app/long.py", "A = '" + "x" * 400 + "'\nB = 2\n")
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("diff shown for 1 of 1 files.", out)
+
+    def test_files_with_the_same_change_are_all_counted_when_shown_in_part(self):
+        for name in ("a", "b", "c"):
+            write(self.repo, f"old/{name}.py", "".join(f"line_{i} = {i}\n" for i in range(10)))
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "old")
+        shutil.rmtree(os.path.join(self.repo, "old"))
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("diff shown for 3 of 3 files, 3 of them in part", out)
+        self.assertIn("Shown in part (3 files): old/a.py and 2 with the same change", out)
+
+    def test_a_catch_up_in_one_worktree_does_not_move_another(self):
+        other = tempfile.mkdtemp(prefix="catchup-wt-")
+        self.addCleanup(shutil.rmtree, other, ignore_errors=True)
+        os.rmdir(other)
+        sh(self.repo, "worktree", "add", "-q", other, "-b", "other")
+        self.session()
+        run(self.repo, "diff")
+        self.decisions()
+        run(self.repo, "record")
+        write(other, "app/extra.py", "x = 1\n")
+        _, out, _ = run(other, "diff")
+        self.assertIn("app/extra.py", out)
+        self.assertNotIn("USER_CACHE", out)
+
+    def test_a_file_shown_in_part_is_counted_and_named(self):
+        write(self.repo, "app/blob.py", "DATA = '" + "x" * 900 + "'\n")
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("diff shown for 2 of 2 files, 1 of them in part", out)
+        self.assertRegex(out, r"Shown in part \(1 file\): app/blob\.py \(1 long line cut\)")
+
+    def test_a_deleted_file_counts_as_shown_in_part(self):
+        write(self.repo, "app/old.py", "".join(f"line_{i} = {i}\n" for i in range(50)))
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "old")
+        os.remove(os.path.join(self.repo, "app/old.py"))
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("1 of them in part", out)
+        self.assertIn("app/old.py (deleted, its 50 lines are not shown)", out)
+
+    def test_show_prints_the_whole_numbered_diff_of_one_file(self):
+        write(self.repo, "app/blob.py", "DATA = '" + "x" * 900 + "'\n")
+        self.session()
+        run(self.repo, "diff")
+        code, out, _ = run(self.repo, "show", "app/blob.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("    1 +DATA = '" + "x" * 900 + "'", out)
+        self.assertNotIn("USER_CACHE", out)
+
+    def test_show_prints_the_lines_of_a_deleted_file(self):
+        write(self.repo, "app/old.py", "".join(f"line_{i} = {i}\n" for i in range(50)))
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "old")
+        os.remove(os.path.join(self.repo, "app/old.py"))
+        run(self.repo, "diff")
+        _, out, _ = run(self.repo, "show", "app/old.py")
+        self.assertIn("-line_30 = 30", out)
+
+    def test_show_finds_a_renamed_file_by_its_old_name(self):
+        sh(self.repo, "mv", "app/server.py", "app/web.py")
+        write(self.repo, "app/web.py", SERVER + "\nUSER_CACHE = {}\n")
+        run(self.repo, "diff")
+        code, out, _ = run(self.repo, "show", "app/server.py")
+        self.assertEqual(code, 0, out)
+        self.assertIn("### app/web.py (renamed from app/server.py)", out)
+        self.assertIn("+USER_CACHE = {}", out)
+
+    def test_show_names_lists_every_changed_file(self):
+        self.session()
+        write(self.repo, "app/extra.py", "x = 1\n")
+        run(self.repo, "diff")
+        code, out, _ = run(self.repo, "show", "--names")
+        self.assertEqual(code, 0, out)
+        self.assertIn("app/server.py  modified  +12 -1", out)
+        self.assertIn("app/extra.py  new  +1 -0", out)
+
+    def test_show_a_file_that_did_not_change_fails(self):
+        self.session()
+        run(self.repo, "diff")
+        code, out, _ = run(self.repo, "show", "app/nothing.py")
+        self.assertEqual(code, 1)
+        self.assertIn("app/nothing.py did not change in this catch-up", out)
+
+    def test_reading_more_gives_the_show_command_not_tree_ids(self):
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        more = out[out.index("## Reading more"):]
+        self.assertIn("catchup.py show <path>", more)
+        self.assertIn("show --names", more)
+        self.assertNotIn("git diff", more)
+
+    def test_files_with_the_same_change_are_listed_and_shown_once(self):
+        doc = "".join(f"Line {i} of the guide.\n" for i in range(12))
+        for v in ("2.1", "2.2", "2.3", "2.4"):
+            write(self.repo, f"site/versioned/{v}/guide.py", doc)
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "docs")
+        for v in ("2.1", "2.2", "2.3", "2.4"):
+            write(self.repo, f"site/versioned/{v}/guide.py", doc.replace("Line 5 of", "Line five of the new"))
+        self.session()
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("files changed: 5 ", out)
+        self.assertIn("3 files repeat another file's change", out)
+        self.assertIn("same change in 3 more files: site/versioned/2.2/guide.py", out)
+        self.assertEqual(out.count("+Line five of the new"), 1)
+        self.assertIn("diff shown for 5 of 5 files", out)
+
+    def test_a_long_file_keeps_its_last_lines(self):
+        write(self.repo, "app/big.py", "".join(f"value_{i} = {i}\n" for i in range(500)))
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("+value_0 = 0", out)
+        self.assertIn("+value_499 = 499", out)
+        self.assertNotIn("+value_250 = 250", out)
+        self.assertRegex(out, r"\.\.\. \d+ lines of this file are not shown here")
+        self.assertRegex(out, r"Shown in part \(1 file\): app/big\.py \(\d+ lines not shown\)")
+
+    def test_a_big_block_of_removed_lines_is_hinted(self):
+        config = "plugins:\n" + "".join(f"  - redirect_{i}: /old/{i}\n" for i in range(8)) + "theme: classic\n"
+        write(self.repo, "site/config.yml", config)
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "site")
+        write(self.repo, "site/config.yml", "plugins:\ntheme: classic\n")
+        _, out, _ = run(self.repo, "diff")
+        self.assertIn("### the biggest blocks of removed lines", out)
+        self.assertIn("site/config.yml:2  8 lines, with: - redirect_0: /old/0", out)
+
+    def test_the_word_hints_heading_is_left_out_when_no_word_matched(self):
+        write(self.repo, "app/plain.py", "x = 1\n")
+        _, out, _ = run(self.repo, "diff")
+        self.assertNotIn("Lines with a word", out)
+        self.assertIn("## Hints\nnone", out)
+
     def test_first_catch_up_shows_uncommitted_and_untracked_work(self):
         self.session()
         write(self.repo, "app/jobs.py", "def run():\n    pass\n")
@@ -348,6 +786,60 @@ class Verify(RepoCase):
         self.assertIn("asked", out)
         self.assertEqual(self.check(decision(asked=None))[0], 0)
 
+    def test_a_title_may_be_100_characters_and_no_more(self):
+        self.assertEqual(self.check(decision(title="t" * 100))[0], 0)
+        code, out = self.check(decision(title="t" * 101))
+        self.assertEqual(code, 1)
+        self.assertIn("100", out)
+
+    def test_a_decision_with_no_stated_reason_leaves_why_out(self):
+        d = decision()
+        del d["why"]
+        code, out = self.check(d)
+        self.assertEqual(code, 0, out)
+
+    def test_a_performance_decision_needs_its_effect_or_its_limit(self):
+        d = decision(kind="performance")
+        del d["holds_until"]
+        code, out = self.check(d)
+        self.assertEqual(code, 1)
+        self.assertIn("effect", out)
+        d["effect"] = "Each merge no longer allocates a second copy of the weights"
+        self.assertEqual(self.check(d)[0], 0)
+
+    def test_a_decision_made_by_deleting_a_line_can_cite_the_deleted_line(self):
+        d = decision(kind="behavior", title="load_user no longer returns the database row directly",
+                     where=[{"file": "app/server.py", "removed": "return db.get(request.user_id)"}])
+        code, out = self.check(d)
+        self.assertEqual(code, 0, out)
+
+    def test_citing_a_deleted_line_that_was_never_there_fails(self):
+        d = decision(where=[{"file": "app/server.py", "removed": "return cache.get(request.user_id)"}])
+        code, out = self.check(d)
+        self.assertEqual(code, 1)
+        self.assertIn("removed", out)
+
+    def test_a_quote_on_an_unchanged_line_is_not_grounded_by_a_changed_neighbour(self):
+        # Line 9 did not change. Line 10, which was added, also contains "request".
+        code, out = self.check(decision(where=[{"file": "app/server.py", "line": 9, "symbol": "request"}]))
+        self.assertEqual(code, 1)
+        self.assertIn("no place it cites is on a line this catch-up changed", out)
+
+    def test_a_quote_longer_than_80_characters_fails(self):
+        code, out = self.check(decision(where=[{"file": "app/server.py", "line": 3, "symbol": "x" * 81}]))
+        self.assertEqual(code, 1)
+        self.assertIn("81 characters, the limit is 80", out)
+
+    def test_a_quote_may_not_span_lines(self):
+        place = {"file": "app/server.py", "line": 10, "symbol": "USER_CACHE:\n        return"}
+        code, out = self.check(decision(where=[place]))
+        self.assertEqual(code, 1)
+        self.assertIn("from one line", out)
+
+    def test_a_long_title_in_a_fail_line_is_marked_as_cut(self):
+        code, out = self.check(decision(title="Users are cached in process memory for the life of the process", kind="nope"))
+        self.assertIn("decision 1 (Users are cached in process memory for t...)", out)
+
     def test_an_unknown_kind_fails(self):
         code, out = self.check(decision(kind="vibes"))
         self.assertEqual(code, 1)
@@ -386,12 +878,147 @@ class Record(RepoCase):
         self.assertIn("Not yet understood: 2 of 2", out)
         self.assertEqual([d["id"] for d in self.ledger()], ["D1", "D2"])
 
+    def test_the_count_stands_apart_from_the_last_decision_when_the_card_has_no_notes(self):
+        self.decisions(decision(kind="behavior", holds_until=None, effect="The page shows cached names"))
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("not measured", out)
+        self.assertIn("\n\nNot yet understood: 1 of 1", out)
+
+    def test_the_count_follows_the_notes_without_a_gap(self):
+        self.decisions(decision())
+        _, out, _ = run(self.repo, "record")
+        self.assertIn("not measured.\nNot yet understood: 1 of 1", out)
+
     def test_the_means_to_a_goal_the_owner_set_is_tagged_and_not_counted_as_unasked(self):
         self.decisions(decision(asked="means"), decision(title="Second", asked="unasked"))
         _, out, _ = run(self.repo, "record")
         self.assertIn("2 decisions in this catch-up, 1 you didn't ask for", out)
-        self.assertIn("[scalability · how it did what you asked]", out)
-        self.assertIn("[scalability · not asked]", out)
+        self.assertIn("D1 · scalability · how it did what you asked", out)
+        self.assertIn("D2 · scalability · not asked", out)
+
+    def test_the_card_shows_the_effect_and_wraps_long_text(self):
+        long = ("A score changes: add_score does not clear the cache, so the board is up to 30 seconds stale, "
+                "and a second server process keeps its own copy of every entry")
+        self.decisions(decision(holds_until=long, effect="Rankings can be 30 seconds old after a score changes"))
+        _, out, _ = run(self.repo, "record")
+        self.assertIn("Effect: Rankings can be 30 seconds old after a score changes", out)
+        self.assertLessEqual(max(len(line) for line in out.splitlines()), 100)
+
+    def test_a_quote_that_does_not_fit_beside_its_path_gets_its_own_line_whole(self):
+        quote = "USER_CACHE[request.user_id] = user  # keep every user for the process"
+        path = "app/a/very/deep/folder/with/a/long/name/for/the/handlers/server_handlers_module.py"
+        write(self.repo, path, "def remember(request, user):\n    " + quote + "\n")
+        run(self.repo, "diff")
+        self.decisions(decision(where=[{"file": path, "line": 2, "symbol": quote}]))
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 0, out)
+        self.assertIn("   " + path + ":2\n     " + quote + "\n", out)
+        self.assertLessEqual(max(len(line) for line in out.splitlines()), 100)
+
+    def test_tabs_in_a_quote_are_kept(self):
+        write(self.repo, "app/tabs.py", "def f():\n\treturn\tcompute(1)\n")
+        run(self.repo, "diff")
+        self.decisions(decision(where=[{"file": "app/tabs.py", "line": 2, "symbol": "return\tcompute(1)"}]))
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 0, out)
+        self.assertIn("app/tabs.py:2  return\tcompute(1)", out)
+
+    def test_a_decision_can_cite_a_line_that_only_changed_its_indentation(self):
+        loop = "def total(items):\n    n = 0\n    for item in items:\n        n += item\n        log(n)\n    return n\n"
+        write(self.repo, "app/calc.py", loop)
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "calc")
+        write(self.repo, "app/calc.py", loop.replace("        log(n)", "    log(n)"))
+        run(self.repo, "diff")
+        self.decisions(decision(kind="behavior", where=[{"file": "app/calc.py", "line": 5, "symbol": "log(n)"}]))
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("(unchanged)", out)
+
+    def test_a_decision_can_cite_a_file_left_out_as_noise(self):
+        self.session()
+        write(self.repo, "src/build/gen.py", "RETRIES = 9\n")
+        run(self.repo, "diff")
+        self.decisions(decision(kind="behavior", where=[{"file": "src/build/gen.py", "line": 1, "symbol": "RETRIES = 9"}]))
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 0, out)
+
+    def test_files_read_is_needed_when_a_file_was_shown_in_part(self):
+        write(self.repo, "app/old.py", "".join(f"line_{i} = {i}\n" for i in range(50)))
+        sh(self.repo, "add", "-A")
+        sh(self.repo, "commit", "-q", "-m", "old")
+        os.remove(os.path.join(self.repo, "app/old.py"))
+        self.session()
+        run(self.repo, "diff")
+        self.decisions(decision())
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 1)
+        self.assertIn("files_read", out)
+
+    def test_recording_the_same_decision_again_with_more_fails(self):
+        self.decisions(decision())
+        run(self.repo, "record")
+        code, out, _ = run(self.repo, "record", "--more")
+        self.assertEqual(code, 1)
+        self.assertIn("already recorded as D1", out)
+        self.assertEqual(len(self.ledger()), 1)
+
+    def test_the_reading_note_names_only_what_the_card_has(self):
+        self.decisions(decision(kind="performance", holds_until=None, effect="One lookup per request instead of a query"))
+        _, out, _ = run(self.repo, "record")
+        self.assertIn("Performance effects are from reading the code, not measured.", out)
+        self.assertNotIn("Holds until", out)
+
+    def test_a_cited_line_the_range_did_not_change_is_marked(self):
+        places = [{"file": "app/server.py", "line": 3, "symbol": "USER_CACHE = {}"},
+                  {"file": "app/server.py", "line": 21, "symbol": "def render(user):"}]
+        self.decisions(decision(where=places))
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 0, out)
+        self.assertIn("app/server.py:3  USER_CACHE = {}", out)
+        self.assertIn("app/server.py:21  (unchanged)  def render(user):", out)
+
+    def test_an_unmeasured_performance_effect_gets_the_reading_note(self):
+        self.decisions(decision(kind="performance", holds_until=None, effect="One lookup per request instead of a query"))
+        _, out, _ = run(self.repo, "record")
+        self.assertIn("from reading the code, not measured", out)
+
+    def test_a_measured_limit_is_marked_and_gets_no_reading_note(self):
+        self.decisions(decision(measured=True))
+        _, out, _ = run(self.repo, "record")
+        self.assertIn("(measured)", out)
+        self.assertNotIn("not measured", out)
+
+    def test_decisions_left_off_the_card_are_counted_on_it(self):
+        with open(os.path.join(self.repo, ".catchup", "decisions.json"), "w", encoding="utf-8") as fh:
+            json.dump({"decisions": [decision()], "more": 3}, fh)
+        _, out, _ = run(self.repo, "record")
+        self.assertIn("3 more decisions", out)
+
+    def test_more_decisions_from_the_same_range_can_be_added_later(self):
+        self.decisions(decision())
+        run(self.repo, "record")
+        self.decisions(decision(title="Database reads retry 3 times with backoff", kind="design",
+                                where=[{"file": "app/server.py", "line": 12, "symbol": "range(3)"}]))
+        code, out, _ = run(self.repo, "record", "--more")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Database reads retry 3 times", out)
+        self.assertEqual([d["id"] for d in self.ledger()], ["D1", "D2"])
+        self.assertIn("NOTHING_CHANGED", run(self.repo, "diff")[1])
+
+    def test_more_with_no_recorded_range_says_so(self):
+        self.decisions(decision())
+        code, _, err = run(self.repo, "record", "--more")
+        self.assertNotEqual(code, 0)
+        self.assertIn("record", err)
+
+    def test_status_names_a_place_for_a_decision_that_cites_only_a_deleted_line(self):
+        self.decisions(decision(kind="behavior", where=[{"file": "app/server.py", "removed": "return db.get(request.user_id)"}]))
+        run(self.repo, "record")
+        code, out, _ = run(self.repo, "status")
+        self.assertEqual(code, 0)
+        self.assertIn("app/server.py", out)
 
     def test_the_next_catch_up_starts_after_this_one_even_when_nothing_was_committed(self):
         self.decisions(decision())
@@ -443,6 +1070,55 @@ class Record(RepoCase):
         code, _, err = run(self.repo, "mark", "D9", "understood")
         self.assertNotEqual(code, 0)
         self.assertIn("D9", err)
+
+
+class LargeRange(RepoCase):
+    """A range too big to print: the output stays bounded and the card says what was read."""
+    FILES = 120
+
+    def setUp(self):
+        super().setUp()
+        for i in range(self.FILES):
+            body = "".join(f"def handler_{i}_{j}(request):\n    return compute_value(request, {j})\n\n" for j in range(14))
+            write(self.repo, f"svc/mod_{i:03d}.py", body)
+        self.code, self.out, _ = run(self.repo, "diff")
+
+    def test_the_output_stays_within_a_limit(self):
+        self.assertEqual(self.code, 0)
+        self.assertLess(len(self.out), 90_000)
+
+    def test_it_says_how_many_files_it_showed(self):
+        self.assertRegex(self.out, r"diff shown for \d+ of 120 files")
+        self.assertIn("files_read", self.out)
+        self.assertIn("and 20 more", self.out)  # the file list is capped too
+
+    def test_files_not_shown_are_listed_once_with_one_command(self):
+        self.assertEqual(self.out.count("catchup.py show <path>"), 1)
+        self.assertNotIn("the output is full", self.out)
+
+    def test_the_card_says_when_every_file_was_read(self):
+        with open(os.path.join(self.repo, ".catchup", "decisions.json"), "w", encoding="utf-8") as fh:
+            json.dump({"decisions": [decision(kind="design", where=self.place())], "files_read": 120}, fh)
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Read all 120 changed files.", out)
+        self.assertNotIn("Decisions in the rest", out)
+
+    def place(self):
+        return [{"file": "svc/mod_000.py", "line": 1, "symbol": "def handler_0_0(request)"}]
+
+    def test_the_card_needs_the_number_of_files_read(self):
+        self.decisions(decision(kind="design", where=self.place()))
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 1)
+        self.assertIn("files_read", out)
+
+    def test_the_card_says_how_much_of_the_range_was_read(self):
+        with open(os.path.join(self.repo, ".catchup", "decisions.json"), "w", encoding="utf-8") as fh:
+            json.dump({"decisions": [decision(kind="design", where=self.place())], "files_read": 50}, fh)
+        code, out, _ = run(self.repo, "record")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Read 50 of 120 changed files", out)
 
 
 if __name__ == "__main__":

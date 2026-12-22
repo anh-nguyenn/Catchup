@@ -1,3 +1,7 @@
 __pycache__/
 .catchup/
 .DS_Store
+# design-tool working files
+.impeccable/
+PRODUCT.md
+DESIGN.md

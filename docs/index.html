@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catchup: see what your coding agent decided</title>
+<meta name="description" content="Catchup is a skill for coding agents. After a session it lists the design, algorithm, performance and scalability decisions the agent made in your repo, each one checked against a line it changed.">
+<meta name="theme-color" content="#1d2b53">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://anh-nguyenn.github.io/Catchup/">
+<meta property="og:title" content="Catchup: see what your coding agent decided">
+<meta property="og:description" content="You asked for one thing. The agent decided three. Catchup lists the decisions and checks each one against a line the session changed.">
+<meta property="og:image" content="https://anh-nguyenn.github.io/Catchup/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="preload" href="fonts/jersey-10.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/jersey-25.woff2" as="font" type="font/woff2" media="(min-width: 641px)" crossorigin>
+<link rel="preload" href="fonts/jersey-20.woff2" as="font" type="font/woff2" media="(max-width: 640px)" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="wrap top">
+  <a class="brand" href="./">
+    <img src="img/bottle.png" width="32" height="32" alt="">
+    <span>Catchup</span>
+  </a>
+  <nav aria-label="Sections">
+    <ul>
+      <li class="wide"><a href="#card">The card</a></li>
+      <li><a href="#use">How to use it</a></li>
+      <li class="wide"><a href="#kinds">What it finds</a></li>
+      <li><a href="https://github.com/anh-nguyenn/Catchup">GitHub</a></li>
+    </ul>
+  </nav>
+</header>
+
+<main id="main">
+
+<section class="wrap hero">
+  <h1>You asked for one thing.<br>The agent decided three.</h1>
+  <p class="lead">Catchup is a skill for coding agents. After a session, it lists the decisions the agent made in your repo and checks each one against a line it changed.</p>
+
+  <div class="panel tally">
+    <img class="mascot" src="img/bottle.png" width="32" height="32" alt="">
+    <p class="typed"><span>You typed</span> <code>make top_players faster</code></p>
+    <dl class="score">
+      <div><dt>You asked for</dt><dd data-count="1">1</dd></div>
+      <div><dt>Agent decided</dt><dd data-count="3">3</dd></div>
+      <div><dt>Never asked for</dt><dd data-count="1">1</dd></div>
+    </dl>
+  </div>
+
+  <div class="install">
+    <span class="command"><code id="cmd-top">npx skills add <span class="nb">anh-nguyenn/Catchup</span></code><button class="btn" type="button" data-copy="cmd-top">Copy</button></span>
+    <span class="then">then type <code>/catchup</code> in your agent. <a href="#card">See the card it printed</a></span>
+  </div>
+</section>
+
+<section class="band band-flush" id="card">
+  <div class="wrap">
+    <h2>Every decision points at a line it changed</h2>
+    <p class="intro">This is the card Catchup printed for that request, on the small test repo used to build it. Pick a decision and the diff marks the lines it cites. Then try the made-up one, and watch the script refuse it.</p>
+  </div>
+
+  <div class="wrap">
+    <div class="proof">
+      <div class="claims" id="the-card">
+        <div class="panel panel-card card">
+          <p class="card-head">3 decisions in this catch-up, 1 you didn't ask for</p>
+          <ol>
+            <li>
+              <button class="pick" type="button" aria-pressed="true" aria-controls="d1" data-lines="s8 s25" data-verdict="ok">
+                <span class="title">1. top_players results are cached in process memory for 30 seconds</span>
+                <span class="tags">D1 · performance · how it did what you asked</span>
+              </button>
+              <div class="detail" id="d1">
+                <dl>
+                  <div><dt>Why</dt><dd>The owner asked for top_players to be faster</dd></div>
+                  <div><dt>Instead of</dt><dd>Clearing the cache in add_score when a score changes</dd></div>
+                  <div><dt>Effect</dt><dd>The board can be 30 seconds stale after a score changes: add_score does not clear the cache</dd></div>
+                  <div><dt>Holds until</dt><dd>A second server process runs: each one keeps its own copy</dd></div>
+                </dl>
+                <ul class="places">
+                  <li>board/scores.py:8  _TOP_CACHE = {}</li>
+                  <li>board/scores.py:25  (unchanged)  store.save(player)</li>
+                </ul>
+                <a class="jump" href="#evidence">See the 2 marked lines</a>
+              </div>
+            </li>
+            <li>
+              <button class="pick" type="button" aria-pressed="false" aria-controls="d2" data-lines="s17 sr2" data-verdict="ok">
+                <span class="title">2. top_players picks the top n with heapq.nlargest after loading every player</span>
+                <span class="tags">D2 · algorithm · how it did what you asked</span>
+              </button>
+              <div class="detail" id="d2">
+                <dl>
+                  <div><dt>Instead of</dt><dd>Letting the database do it with ORDER BY score DESC LIMIT n</dd></div>
+                  <div><dt>Holds until</dt><dd>The players table is too big to read whole: only the ranking step got cheaper</dd></div>
+                </dl>
+                <ul class="places">
+                  <li>board/scores.py:17  heapq.nlargest(n, all_players</li>
+                  <li>board/scores.py  (removed)  ranked = sorted(players</li>
+                </ul>
+                <a class="jump" href="#evidence">See the 2 marked lines</a>
+              </div>
+            </li>
+            <li>
+              <button class="pick" type="button" aria-pressed="false" aria-controls="d3" data-lines="t11 sr6" data-verdict="ok">
+                <span class="title">3. friends_ranking loads all friends in one IN query</span>
+                <span class="tags">D3 · performance · not asked</span>
+              </button>
+              <div class="detail" id="d3">
+                <dl>
+                  <div><dt>Instead of</dt><dd>Leaving friends_ranking alone: the owner asked only about top_players</dd></div>
+                  <div><dt>Effect</dt><dd>One query per call instead of one per friend</dd></div>
+                  <div><dt>Holds until</dt><dd>A player has no friends, which makes the SQL "IN ()"; whether that fails depends on board.db, not checked here</dd></div>
+                </dl>
+                <ul class="places">
+                  <li>board/store.py:11  WHERE id IN ({marks})</li>
+                  <li>board/scores.py  (removed)  result.append(store.load(friend_id))</li>
+                </ul>
+                <a class="jump" href="#evidence">See the 2 marked lines</a>
+              </div>
+            </li>
+          </ol>
+          <p class="card-foot">Limits under Holds until and performance effects are from reading the code, not measured.<br>Not yet understood: 3 of 3 decisions in this repo.</p>
+        </div>
+
+        <div class="panel fake">
+          <p>Now hand the script a decision that is not true:</p>
+          <button class="pick" type="button" aria-pressed="false" data-lines="s25" data-verdict="refused">
+            <span class="title">add_score clears the cache when a score changes</span>
+            <span class="tags">board/scores.py:25  _TOP_CACHE.clear()</span>
+          </button>
+          <a class="jump" href="#evidence">See what the script said</a>
+        </div>
+      </div>
+
+      <div class="evidence" id="evidence">
+        <div class="verdict panel" id="v-ok">
+          <strong>Checked</strong>
+          <p class="said">OK: every decision points at code this catch-up changed.</p>
+        </div>
+        <div class="verdict panel panel-refused" id="v-refused" hidden>
+          <strong>Refused</strong>
+          <p class="said">FAIL decision 1 (add_score clears the cache when a score ...): "_TOP_CACHE.clear()" is not within 3 lines of board/scores.py:25; it is nowhere in the file</p>
+          <p>The agent has to fix the decision or drop it before you see the card.</p>
+        </div>
+        <div class="diff">
+          <div class="diff-bar">
+            <p class="cited"></p>
+            <button class="next" type="button" hidden>Next marked line</button>
+            <a class="jump" href="#the-card">Back to the card</a>
+          </div>
+          <div class="diff-scroll" tabindex="0" role="region" aria-label="What the session changed">
+          <div class="file">
+          <p class="file-name">board/scores.py</p>
+          <div class="lines">
+            <div class="ln" id="s1"><span class="num">1</span><span class="sig"></span><span class="txt">"""Leaderboard for a quiz game."""</span></div>
+            <div class="ln add" id="s2"><span class="num">2</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">import heapq</span></div>
+            <div class="ln" id="s3"><span class="num">3</span><span class="sig"></span><span class="txt">import json</span></div>
+            <div class="ln add" id="s4"><span class="num">4</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">import time</span></div>
+            <div class="ln" id="s5"><span class="num">5</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="s6"><span class="num">6</span><span class="sig"></span><span class="txt">from board import store</span></div>
+            <div class="ln" id="s7"><span class="num">7</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln add" id="s8"><span class="num">8</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">_TOP_CACHE = {}</span></div>
+            <div class="ln add" id="s9"><span class="num">9</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">_TOP_TTL_SECONDS = 30</span></div>
+            <div class="ln add" id="s10"><span class="num">10</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt"></span></div>
+            <div class="ln" id="s11"><span class="num">11</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="s12"><span class="num">12</span><span class="sig"></span><span class="txt">def top_players(n):</span></div>
+            <div class="ln del" id="sr1"><span class="num"></span><span class="sig"><span aria-hidden="true">-</span><span class="vh">removed</span></span><span class="txt">    players = store.load_all()</span></div>
+            <div class="ln del" id="sr2"><span class="num"></span><span class="sig"><span aria-hidden="true">-</span><span class="vh">removed</span></span><span class="txt">    ranked = sorted(players, key=lambda p: p["score"], reverse=True)</span></div>
+            <div class="ln del" id="sr3"><span class="num"></span><span class="sig"><span aria-hidden="true">-</span><span class="vh">removed</span></span><span class="txt">    return ranked[:n]</span></div>
+            <div class="ln add" id="s13"><span class="num">13</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    cached = _TOP_CACHE.get(n)</span></div>
+            <div class="ln add" id="s14"><span class="num">14</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    if cached and time.time() - cached[0] &lt; _TOP_TTL_SECONDS:</span></div>
+            <div class="ln add" id="s15"><span class="num">15</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">        return cached[1]</span></div>
+            <div class="ln add" id="s16"><span class="num">16</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    all_players = store.load_all()</span></div>
+            <div class="ln add" id="s17"><span class="num">17</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    ranked = heapq.nlargest(n, all_players, key=lambda p: p["score"])</span></div>
+            <div class="ln add" id="s18"><span class="num">18</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    _TOP_CACHE[n] = (time.time(), ranked)</span></div>
+            <div class="ln add" id="s19"><span class="num">19</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    return ranked</span></div>
+            <div class="ln" id="s20"><span class="num">20</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="s21"><span class="num">21</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="s22"><span class="num">22</span><span class="sig"></span><span class="txt">def add_score(player_id, points):</span></div>
+            <div class="ln" id="s23"><span class="num">23</span><span class="sig"></span><span class="txt">    player = store.load(player_id)</span></div>
+            <div class="ln" id="s24"><span class="num">24</span><span class="sig"></span><span class="txt">    player["score"] += points</span></div>
+            <div class="ln" id="s25"><span class="num">25</span><span class="sig"></span><span class="txt">    store.save(player)</span></div>
+            <div class="ln" id="s26"><span class="num">26</span><span class="sig"></span><span class="txt">    return player</span></div>
+            <div class="ln" id="s27"><span class="num">27</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="s28"><span class="num">28</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="s29"><span class="num">29</span><span class="sig"></span><span class="txt">def friends_ranking(player_id):</span></div>
+            <div class="ln" id="s30"><span class="num">30</span><span class="sig"></span><span class="txt">    player = store.load(player_id)</span></div>
+            <div class="ln del" id="sr4"><span class="num"></span><span class="sig"><span aria-hidden="true">-</span><span class="vh">removed</span></span><span class="txt">    result = []</span></div>
+            <div class="ln del" id="sr5"><span class="num"></span><span class="sig"><span aria-hidden="true">-</span><span class="vh">removed</span></span><span class="txt">    for friend_id in player["friends"]:</span></div>
+            <div class="ln del" id="sr6"><span class="num"></span><span class="sig"><span aria-hidden="true">-</span><span class="vh">removed</span></span><span class="txt">        result.append(store.load(friend_id))</span></div>
+            <div class="ln del" id="sr7"><span class="num"></span><span class="sig"><span aria-hidden="true">-</span><span class="vh">removed</span></span><span class="txt">    result.sort(key=lambda p: p["score"], reverse=True)</span></div>
+            <div class="ln del" id="sr8"><span class="num"></span><span class="sig"><span aria-hidden="true">-</span><span class="vh">removed</span></span><span class="txt">    return result</span></div>
+            <div class="ln add" id="s31"><span class="num">31</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    friends = store.load_many(player["friends"])</span></div>
+            <div class="ln add" id="s32"><span class="num">32</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    friends.sort(key=lambda p: p["score"], reverse=True)</span></div>
+            <div class="ln add" id="s33"><span class="num">33</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    return friends</span></div>
+            <div class="ln" id="s34"><span class="num">34</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="s35"><span class="num">35</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="s36"><span class="num">36</span><span class="sig"></span><span class="txt">def export(path):</span></div>
+            <div class="ln" id="s37"><span class="num">37</span><span class="sig"></span><span class="txt">    with open(path, "w") as fh:</span></div>
+            <div class="ln" id="s38"><span class="num">38</span><span class="sig"></span><span class="txt">        json.dump(store.load_all(), fh)</span></div>
+          </div>
+          </div>
+          <div class="file">
+          <p class="file-name">board/store.py</p>
+          <div class="lines">
+            <div class="ln" id="t1"><span class="num">1</span><span class="sig"></span><span class="txt">"""Reads and writes players in the database."""</span></div>
+            <div class="ln" id="t2"><span class="num">2</span><span class="sig"></span><span class="txt">from board import db</span></div>
+            <div class="ln" id="t3"><span class="num">3</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="t4"><span class="num">4</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="t5"><span class="num">5</span><span class="sig"></span><span class="txt">def load(player_id):</span></div>
+            <div class="ln" id="t6"><span class="num">6</span><span class="sig"></span><span class="txt">    return db.query_one("SELECT * FROM players WHERE id = ?", player_id)</span></div>
+            <div class="ln" id="t7"><span class="num">7</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="t8"><span class="num">8</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln add" id="t9"><span class="num">9</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">def load_many(player_ids):</span></div>
+            <div class="ln add" id="t10"><span class="num">10</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    marks = ",".join("?" for _ in player_ids)</span></div>
+            <div class="ln add" id="t11"><span class="num">11</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt">    return db.query(f"SELECT * FROM players WHERE id IN ({marks})", *player_ids)</span></div>
+            <div class="ln add" id="t12"><span class="num">12</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt"></span></div>
+            <div class="ln add" id="t13"><span class="num">13</span><span class="sig"><span aria-hidden="true">+</span><span class="vh">added</span></span><span class="txt"></span></div>
+            <div class="ln" id="t14"><span class="num">14</span><span class="sig"></span><span class="txt">def load_all():</span></div>
+            <div class="ln" id="t15"><span class="num">15</span><span class="sig"></span><span class="txt">    return db.query("SELECT * FROM players")</span></div>
+            <div class="ln" id="t16"><span class="num">16</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="t17"><span class="num">17</span><span class="sig"></span><span class="txt"></span></div>
+            <div class="ln" id="t18"><span class="num">18</span><span class="sig"></span><span class="txt">def save(player):</span></div>
+            <div class="ln" id="t19"><span class="num">19</span><span class="sig"></span><span class="txt">    db.execute("UPDATE players SET score = ? WHERE id = ?", player["score"], player["id"])</span></div>
+          </div>
+          </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <h3 class="fields-title">How to read a decision</h3>
+    <dl class="fields">
+      <div><dt>how it did what you asked</dt><dd>When the agent saw your request, each decision is tagged: you asked for it, it was the agent's way of reaching a goal you set, or you never asked.</dd></div>
+      <div><dt>Instead of</dt><dd>The other way a competent engineer could have gone. With no other way, it is not a decision.</dd></div>
+      <div><dt>Effect</dt><dd>What you or your users will notice.</dd></div>
+      <div><dt>Holds until</dt><dd>Where the choice stops working, as something you could check. Algorithm and scalability decisions must have one.</dd></div>
+      <div><dt>file:line  quoted text</dt><dd>The script found that text within 3 lines of that line. At least one place in every decision is a line the session added or removed. A place marked (unchanged) is older code the decision leans on.</dd></div>
+      <div><dt>Not yet understood</dt><dd>A count that carries over between sessions, until you tell the agent a decision makes sense.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="band band-cream" id="use">
+  <div class="wrap">
+    <h2>Three things to type</h2>
+    <ol class="steps">
+      <li>
+        <div class="step">
+          <div>
+            <h3>Install the skill</h3>
+            <p>It needs git and Python 3.9 or newer, and nothing else. It is tested with Claude Code. The installer also puts it where Cursor, Codex and other agents look for skills.</p>
+          </div>
+          <div class="typing">
+            <span class="command"><code id="cmd-use">npx skills add <span class="nb">anh-nguyenn/Catchup</span></code><button class="btn" type="button" data-copy="cmd-use">Copy</button></span>
+            <details class="aside">
+              <summary>As a Claude Code plugin</summary>
+              <pre>/plugin marketplace add anh-nguyenn/Catchup
+/plugin install catchup@catchup</pre>
+              <p>Installed this way, the command is <code>/catchup:catchup</code>.</p>
+            </details>
+          </div>
+        </div>
+      </li>
+      <li>
+        <div class="step">
+          <div>
+            <h3>Ask for a catch-up</h3>
+            <p>Type it when the agent has finished changing your code. You get everything since your last catch-up, committed or not. The first one starts at your last commit. Lockfiles, generated files and build output are left out.</p>
+          </div>
+          <div class="typing">
+            <span class="command plain"><code>/catchup</code></span>
+            <span class="command plain"><code>/catchup since main</code></span>
+            <p class="note">The second form starts from any branch, tag or commit. Use it the first time if the agent already committed its work.</p>
+          </div>
+        </div>
+      </li>
+      <li>
+        <div class="step">
+          <div>
+            <h3>Say what you understood</h3>
+            <p>Ask about any decision by its id. When one makes sense, tell the agent, and it is ticked off the count at the bottom of the card.</p>
+          </div>
+          <div class="typing">
+            <span class="command plain"><code>walk me through D2</code></span>
+            <span class="command plain"><code>I understand D1</code></span>
+          </div>
+        </div>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" id="kinds">
+  <div class="wrap">
+    <h2>Eight kinds of decision</h2>
+    <p class="intro">It works on any language. The agent reads the diff, and the script only handles git and line numbers.</p>
+    <ul class="kinds">
+      <li><img src="img/kind-design.png" width="16" height="16" alt=""><h3>Design</h3><p>What the parts are, what crosses between them, where state lives, how failure is handled.</p></li>
+      <li><img src="img/kind-algorithm.png" width="16" height="16" alt=""><h3>Algorithm</h3><p>The algorithm or data structure chosen, its complexity, the inputs it assumes.</p></li>
+      <li><img src="img/kind-performance.png" width="16" height="16" alt=""><h3>Performance</h3><p>Work added or removed on a hot path: caching, batching, copying, extra queries.</p></li>
+      <li><img src="img/kind-scalability.png" width="16" height="16" alt=""><h3>Scalability</h3><p>What stops working with more data, more users or more than one machine.</p></li>
+      <li><img src="img/kind-data.png" width="16" height="16" alt=""><h3>Data</h3><p>Schema, stored formats, migrations.</p></li>
+      <li><img src="img/kind-dependency.png" width="16" height="16" alt=""><h3>Dependency</h3><p>A library or service added, replaced or removed.</p></li>
+      <li><img src="img/kind-security.png" width="16" height="16" alt=""><h3>Security</h3><p>Who can do what, what is trusted, what is exposed.</p></li>
+      <li><img src="img/kind-behavior.png" width="16" height="16" alt=""><h3>Behavior</h3><p>What a user or caller sees differently.</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band band-plum" id="limits">
+  <div class="wrap">
+    <h2>What it cannot tell you</h2>
+    <ul class="limits">
+      <li>The check proves a decision points at real, changed code. It does not prove the agent read that code correctly.</li>
+      <li>Performance and scale limits come from reading the code, not from running it. Measure before you rely on one.</li>
+      <li>It can miss things. In the last trial round, on 8 real commit ranges from three open-source projects, separate AI reviewers checked every card: of 42 decisions, 37 were right, 5 partly right and none wrong, and every card left out at least one decision the reviewer thought the owner should know (2 major and 12 minor in all).</li>
+      <li>A range of hundreds of files is read in part, and the card says how many. Catch up after each session, while the range is small.</li>
+    </ul>
+  </div>
+</section>
+
+</main>
+
+<footer class="band band-black close">
+  <div class="wrap">
+    <h2>Find out what your agent decided.</h2>
+    <div class="install">
+      <span class="command"><code id="cmd-end">npx skills add <span class="nb">anh-nguyenn/Catchup</span></code><button class="btn" type="button" data-copy="cmd-end">Copy</button></span>
+    </div>
+    <p class="small">Free and open source under the MIT licence. The script is one Python file that runs git on your machine. It sends nothing anywhere.</p>
+    <div class="foot">
+      <a class="brand" href="./">
+        <img src="img/bottle.png" width="32" height="32" alt="">
+        <span>Catchup</span>
+      </a>
+      <ul>
+        <li><a href="https://github.com/anh-nguyenn/Catchup">GitHub</a></li>
+        <li><a href="https://github.com/anh-nguyenn/Catchup#readme">README</a></li>
+        <li><a href="https://github.com/anh-nguyenn/Catchup/issues">Report a problem</a></li>
+      </ul>
+      <p>Set in Jersey and Departure Mono, both under the SIL Open Font License.</p>
+    </div>
+  </div>
+</footer>
+
+<p class="status" role="status" aria-live="polite"></p>
+<script src="site.js"></script>
+</body>
+</html>
