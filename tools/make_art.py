@@ -3,7 +3,7 @@
 "CATCHUP" wordmark, and the pictures the website uses. Run it to rebuild every image from the
 grids below:
 
-    python3 assets/make_logo.py
+    python3 tools/make_art.py
 
 Writes assets/logo.svg, assets/logo.png, assets/banner-light.svg, assets/banner-dark.svg,
 .claude-plugin/icon.png and docs/favicon.png. For the website it also writes docs/img/bottle.png
@@ -296,7 +296,7 @@ def card():
     return ["".join(row) for row in g]
 
 
-ORIGIN = ("Pixel art drawn cell by cell in code by assets/make_logo.py in the Catchup repository. "
+ORIGIN = ("Pixel art drawn cell by cell in code by tools/make_art.py in the Catchup repository. "
           "No image model, stock art or traced source was used.")
 
 def png(rows, scale=1, alpha=True):
