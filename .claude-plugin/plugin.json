@@ -1,0 +1,13 @@
+{
+  "name": "catchup",
+  "version": "0.1.0",
+  "description": "After an AI session, see the design, algorithm, performance and scalability decisions it made in your repo, each one checked against the code it changed.",
+  "author": {
+    "name": "Anh Nguyen",
+    "url": "https://github.com/anh-nguyenn"
+  },
+  "homepage": "https://github.com/anh-nguyenn/Catchup",
+  "repository": "https://github.com/anh-nguyenn/Catchup",
+  "license": "MIT",
+  "keywords": ["codebase", "ai-generated-code", "system-design", "code-review", "skill"]
+}

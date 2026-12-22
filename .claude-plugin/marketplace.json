@@ -1,0 +1,15 @@
+{
+  "name": "catchup",
+  "description": "Claude Code plugin that shows you the decisions an AI session made in your repo.",
+  "owner": {
+    "name": "Anh Nguyen",
+    "url": "https://github.com/anh-nguyenn"
+  },
+  "plugins": [
+    {
+      "name": "catchup",
+      "source": "./",
+      "description": "See the design, algorithm, performance and scalability decisions an AI session made in your repo, each checked against the code."
+    }
+  ]
+}
