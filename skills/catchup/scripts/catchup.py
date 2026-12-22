@@ -18,11 +18,12 @@ them unless every one points at code that exists and that this catch-up changed.
 
 Nothing here touches the index, the working tree or the branch. The script writes to
 .catchup/ (kept out of git through .git/info/exclude) and to the ref
-refs/worktree/catchup/baseline, which each worktree of a repo has for itself.
+refs/catchup/baseline (a linked worktree has its own under refs/catchup/worktrees/).
 """
 import argparse
 import collections
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -33,8 +34,10 @@ import sys
 import tempfile
 import textwrap
 
-REF = "refs/worktree/catchup/baseline"  # per worktree, like .catchup/
-OLD_REF = "refs/catchup/baseline"  # where version 0.1 kept it
+REF = "refs/catchup/baseline"  # the main worktree's baseline
+WORKTREE_REFS = "refs/catchup/worktrees/"  # a linked worktree's: this, its id, then /baseline
+OLD_REF = "refs/worktree/catchup/baseline"  # where 0.2.0 kept it: git gc run in another worktree could drop it
+ROOT = ""  # stands for "before the first commit" where a commit is expected
 STATE = ".catchup"
 MAX_DECISIONS = 7
 MAX_PLACES = 4
@@ -48,7 +51,9 @@ STATES = ("new", "shaky", "understood")
 DIFF_BUDGET = 60_000  # characters of diff printed in all
 FILES_LISTED = 100  # changed files named one per line; the rest are counted by folder
 NAMES_LISTED = 60  # paths named in the list of files whose diff was not printed
-LINE_WIDTH = 240  # a longer diff line is cut
+LINE_WIDTH = 240  # a longer unchanged line of the diff is cut
+CHANGED_WIDTH = 500  # and a longer added or removed line: prose in docs runs long
+DELETED_SHOWN = 30  # a deleted file up to this long is printed, a longer one only named
 HINTS_PER_KIND = 6
 HINT_LINES = 3000  # added lines scanned for hints per file
 PER_FILE = 300  # diff lines printed for one file, fewer when many files changed
@@ -56,6 +61,7 @@ BLOCK_LINES = 4  # a run of removed lines this long is worth a hint
 SHOW_LINES = 1500  # diff lines `show` prints for one file in one call
 COMMITS_LISTED = 40  # commits named, newest ones when there are more
 COMMIT_LINES = 14  # lines of one commit message printed
+COMMIT_LINES_FEW = 60  # and when the range has 3 commits or fewer
 COMMIT_BUDGET = 5000  # characters of commit message bodies printed in all
 CARD_WIDTH = 92
 TRAILER = re.compile(r"^(signed-off-by|co-authored-by|reviewed-by|acked-by|change-id|cc):", re.I)
@@ -80,7 +86,7 @@ GENERATED = re.compile(r"@generated|auto-?generated|automatically generated|do n
 AREAS = [
     ("tests", re.compile(r"(^|/)(tests?|__tests__|e2e)/|(^|/)test_[^/]*$|[._](test|spec)\.[a-z]+$|_test\.(go|py|rb)$")),
     ("dependencies", re.compile(
-        r"(^|/)(package\.json|requirements[^/]*\.txt|pyproject\.toml|Pipfile|go\.mod|Cargo\.toml|Gemfile"
+        r"(^|/)(package\.json|requirements[^/]*\.txt|requirements/[^/]+\.txt|pyproject\.toml|Pipfile|go\.mod|Cargo\.toml|Gemfile"
         r"|pom\.xml|build\.gradle(\.kts)?|composer\.json)$")),
     ("docs", re.compile(
         r"(?i:\.(md|mdx|rst|txt|adoc))$|(^|/)(releasenotes?|changelogs?)/|(^|/)(CHANGELOG|CHANGES|HISTORY)[^/]*$")),
@@ -112,7 +118,7 @@ HINTS = [
         r"\b(SELECT|INSERT INTO|DELETE FROM|JOIN|CREATE (?:UNIQUE )?INDEX|ALTER TABLE|CREATE TABLE)\b"
         r"|\b[Tt]ransactions?\b|\.(?:findMany|find_all|findAll|aggregate|executemany|bulk_create)\(")),
     ("growth limits", re.compile(
-        r"\b(paginat\w*|offset|cursor|batch\w*|chunk\w*|stream\w*|bulk|shard\w*|partition\w*|replica\w*)\b", re.I)),
+        r"\b(paginat\w*|cursor|batch\w*|chunk\w*|stream\w*|bulk|shard\w*|partition\w*|replica\w*)\b", re.I)),
     ("where state lives", re.compile(r"\b(global|singleton|in.?memory|sessions?|localStorage|sessionStorage)\b", re.I)),
     # A bare "token" is left out: in most code it is a word in a sentence or a lexer's token.
     ("security", re.compile(
@@ -120,8 +126,26 @@ HINTS = [
         r"|secrets?|passwords?|credentials?|encrypt\w*|cors|csrf|jwt|permissions?|sanitiz\w*|untrusted"
         r"|allow.?list\w*|pickle|deserializ\w*)\b", re.I)),
 ]
-# A dependency and its version on one line of a manifest: "name": "^1.2.3", name>=1.2, name = "1.2", name v1.2.3
-VERSION = re.compile(r"""^\s*["']?(@?[A-Za-z0-9][\w./@-]*?)["']?\s*(?::\s*["']?|=\s*["']?|[<>~!^]=?|\s+)[\^~<>=!v ]*(\d+(?:\.\d+)*)""")
+# A dependency and its version on one line of a manifest:
+# "name": "^1.2.3", name>=1.2, name[extra]==1.2, name = "1.2", name = { version = "1.2" }, name v1.2.3
+VERSION = re.compile(
+    r"""^\s*["']?(@?[A-Za-z0-9][\w./@-]*?)(?:\[[^\]]*\])?["']?\s*"""
+    r"""(?::\s*["']?|=\s*\{[^}]*?\bversion\s*=\s*["']?|=\s*["']?|[<>~!^]=?|\s+)[\^~<>=!v ]*(\d+(?:\.\d+)*)""")
+MAJOR_IN_NAME = re.compile(r"[/.]v\d+$")  # Go puts the major version in the module path
+STYLE = re.compile(r"\.(css|scss|sass|less|styl)$")
+IMPORT = re.compile(r"^\s*(import\b|from\s+\S+\s+import\b|#\s*include\b|use\s+[A-Za-z_][\w:]*(::|;)"
+                    r"|(const|let|var)\s+[^=]+=\s*require\()")
+# Files written for an AI agent to follow, and words that address one anywhere else.
+AGENT_FILES = re.compile(
+    r"(^|/)(AGENTS|CLAUDE|GEMINI)[^/]*\.md$|(^|/)(copilot-instructions|SKILL)\.md$"
+    r"|(^|/)\.(cursorrules|windsurfrules|clinerules)$|(^|/)\.(cursor|claude|agents)/", re.I)
+AGENT_WORDS = re.compile(
+    r"\b(if|when|as) you( are|'re) an? (AI|LLM|language model|assistant|agent)\b"
+    r"|\byou are an? (AI|LLM|language model|assistant|agent)\b|\bas an AI\b"
+    r"|\b(ignore|disregard) (all |any )?(previous|prior|above) instructions\b"
+    r"|\b(AI|LLM) (assistants?|agents?|models?)\s*(:|should|must|need to)"
+    r"|\b(notes?|instructions?|guidance) (for|to) (AI |LLM |coding )?(assistants?|agents)\b", re.I)
+NOT_A_RULE = re.compile(r"#|<!--|\||```|---|[-*]\s*\[[^\]]*\]\([^)]*\)\s*$")  # headings, markers, tables, bare links
 WORD_JOIN = re.compile(r"_|(?<=[a-z0-9])(?=[A-Z])")  # where snake_case and camelCase names split into words
 ASSERT = re.compile(r"^\s*assert\b|\b(?:assert\w*|expect)\s*\(|\.should\b")
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -131,10 +155,14 @@ class Fail(Exception):
     """An error to show the user as one line."""
 
 
+# A user's git config can change what `git diff` prints. These keep it in the form parse_diff reads.
+PINNED = ["-c", "core.quotePath=false", "-c", "diff.relative=false", "-c", "diff.submodule=short",
+          "-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false"]
+
+
 def git(repo, *args, env=None, stdin=None):
     try:
-        p = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", *args],
-                           capture_output=True, env=env, input=stdin)
+        p = subprocess.run(["git", "-C", repo, *PINNED, *args], capture_output=True, env=env, input=stdin)
     except FileNotFoundError:
         raise Fail("git is not installed")
     if p.returncode:
@@ -176,9 +204,10 @@ def state_dir(repo):
     return os.path.join(repo, STATE)
 
 
-def snapshot(repo):
+def snapshot(repo, skipped=None):
     """The working tree as a git tree: tracked, changed and new files, minus ignored ones.
-    It stages into a copy of the index, so the real index and the files are not touched."""
+    It stages into a copy of the index, so the real index and the files are not touched.
+    skipped, when given, gets the folders that could not be read."""
     tmp = tempfile.mkdtemp(prefix="catchup-")
     try:
         index = os.path.join(tmp, "index")
@@ -188,29 +217,57 @@ def snapshot(repo):
             # git compares with a file's own to know that it has to look inside.
             shutil.copy2(real, index)
         env = dict(os.environ, GIT_INDEX_FILE=index)
-        git(repo, "add", "-A", env=env)
+        left_out = []
+        for _ in range(50):
+            try:
+                git(repo, "add", "-A", "--", ".", *[f":(exclude,literal){path}" for path in left_out], env=env)
+                break
+            except Fail as e:
+                # A git repo made inside this one, with no commit yet, cannot be added: leave it out and say so.
+                nested = [path.rstrip("/") for path in re.findall(r"error: '(.+?)' does not have a commit checked out", str(e))]
+                if not nested or set(nested) <= set(left_out):
+                    raise
+                left_out += [path for path in nested if path not in left_out]
+        if skipped is not None:
+            skipped += left_out
         return git(repo, "write-tree", env=env).strip()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def baseline_ref(repo):
+    """Each worktree has its own baseline. It is kept among the shared refs, because git gc
+    run in one worktree does not count another worktree's private refs as in use."""
+    git_dir = os.path.realpath(git(repo, "rev-parse", "--absolute-git-dir").strip())
+    common = os.path.realpath(os.path.join(repo, git(repo, "rev-parse", "--git-common-dir").strip()))
+    if git_dir == common:
+        return REF
+    name = os.path.basename(git_dir)
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "-", name).strip("-") or "worktree"
+    return f"{WORKTREE_REFS}{safe}-{hashlib.sha1(name.encode('utf-8')).hexdigest()[:8]}/baseline"
 
 
 def base_tree(repo, since=None):
     """Returns (tree, words for where the catch-up starts, commit the range's commits come after)."""
     if since:
         tree = None if since.startswith("-") else tree_of(repo, since)
+        if not tree and since == "beginning":
+            return git(repo, "mktree", stdin=b"").strip(), "the beginning of the repo", ROOT
         if not tree:
             raise Fail(f"--since {since}: not a commit, branch or tag in this repo")
         try:
             # A branch that moved on after this one left it: start where they parted, or
-            # its newer work would read as deleted here.
-            fork = git(repo, "merge-base", since, "HEAD").strip()
+            # its newer work would read as deleted here. A commit named by its id is taken as it is.
+            named = git(repo, "rev-parse", "--symbolic-full-name", since).strip()
+            fork = git(repo, "merge-base", since, "HEAD").strip() if named else ""
             tip = git(repo, "rev-parse", "--verify", "--quiet", since + "^{commit}").strip()
         except Fail:
             fork = tip = ""
         if fork and fork != tip:
             return tree_of(repo, fork), f"{since} (from {fork[:8]}, where this branch left it)", fork
         return tree, since, since
-    for ref in (REF, OLD_REF):
+    # The old ref is looked at first: record deletes it, so where it exists it is the newest.
+    for ref in (OLD_REF, baseline_ref(repo)):
         tree = tree_of(repo, ref)
         if tree:
             # The baseline's parent is the commit HEAD was at when that catch-up was recorded.
@@ -232,12 +289,13 @@ def commits_recent(repo):
 def commits(repo, start):
     """([(short id, subject, body lines)], how many there are) for the commits after start,
     oldest first. A message often gives a decision's reason or names a behaviour change."""
-    if not start:
+    if start is None:
         return [], 0
+    span = "HEAD" if start == ROOT else f"{start}..HEAD"
     try:
-        total = int(git(repo, "rev-list", "--count", "--no-merges", f"{start}..HEAD").strip())
+        total = int(git(repo, "rev-list", "--count", "--no-merges", span).strip())
         log = git(repo, "log", "--no-merges", "--reverse", f"-n{COMMITS_LISTED}",
-                  "--format=%x1e%h%x1f%s%x1f%b", f"{start}..HEAD")
+                  "--format=%x1e%h%x1f%s%x1f%b", span)
     except (Fail, ValueError):
         return [], 0  # no HEAD, or the start is a tree and not a commit
     out = []
@@ -322,6 +380,8 @@ def parse_diff(text):
             continue
         if cur is None:
             continue
+        if raw.endswith(" 160000") and raw.startswith(("new file mode", "deleted file mode", "index ", "new mode")):
+            cur["gitlink"] = True  # a nested repo or a submodule: git records only which commit it is at
         hunk = HUNK.match(raw)
         if hunk:
             old_left = int(hunk.group(1) or 1)
@@ -348,6 +408,8 @@ def parse_diff(text):
         prev = merged[-1] if merged else None
         if prev and prev["path"] == f["path"] and {prev["status"], f["status"]} == {"deleted", "new"}:
             prev["status"], prev["binary"] = "modified", prev["binary"] or f["binary"]
+            if f.get("gitlink"):
+                prev["gitlink"] = True
             for key in ("added", "removed", "removed_lines", "body"):
                 prev[key] += f[key]
         else:
@@ -377,9 +439,20 @@ def hints(files):
         if area(f["path"]) not in HINT_AREAS:
             continue
         for line, text in f["added"][:HINT_LINES]:
+            if IMPORT.match(text):
+                continue  # a name in an import says what is used, not what was decided
             for kind in matches(text):
                 found.setdefault(kind, []).append((f["path"], line, text.strip()))
     return found
+
+
+def spread(hits, limit, per_file=2):
+    """The hits to print: at most per_file from one file while another file still has some."""
+    first, later, counts = [], [], collections.Counter()
+    for hit in hits:
+        counts[hit[0]] += 1
+        (first if counts[hit[0]] <= per_file else later).append(hit)
+    return (first + later)[:limit]
 
 
 def hints_removed(files):
@@ -390,7 +463,7 @@ def hints_removed(files):
             continue
         moved = {text.strip() for _, text in f["added"]}
         for text in f.get("removed_lines", [])[:HINT_LINES]:
-            if text.strip() in moved:
+            if text.strip() in moved or IMPORT.match(text):
                 continue
             for kind in matches(text):
                 found.setdefault(kind, []).append((f["path"], text.strip()))
@@ -400,20 +473,41 @@ def hints_removed(files):
 def version_bumps(files):
     """[(manifest, line, name, old, new)] for dependencies whose first version number changed.
     Words do not mark these, and a major version of a tool can change what the repo does."""
+    def read(text):
+        m = VERSION.match(text)
+        return (MAJOR_IN_NAME.sub("", m.group(1)), m.group(2)) if m and m.group(1) != "version" else None
+
     out = []
     for f in files:
         if area(f["path"]) != "dependencies":
             continue
         old = {}
         for text in f.get("removed_lines", []):
-            m = VERSION.match(text)
-            if m:
-                old[m.group(1)] = m.group(2)
+            found = read(text)
+            if found:
+                old.setdefault(found[0], []).append(found[1])
         for line, text in f["added"]:
-            m = VERSION.match(text)
-            if (m and m.group(1) != "version" and m.group(1) in old
-                    and old[m.group(1)].split(".")[0] != m.group(2).split(".")[0]):
-                out.append((f["path"], line, m.group(1), old[m.group(1)], m.group(2)))
+            found = read(text)
+            if not found or found[0] not in old:
+                continue
+            name, new = found
+            before = old[name]
+            # One of the two must look like a version: "opt-level = 3" and "line-length = 88" are settings.
+            if new.split(".")[0] not in {v.split(".")[0] for v in before} and "." in new + before[-1]:
+                out.append((f["path"], line, name, before[-1], new))
+    return out
+
+
+def agent_lines(files):
+    """[(path, line, text)] for added lines that may tell an AI agent what to do: every line of a
+    file written for agents, and lines anywhere, docs included, that address one."""
+    out = []
+    for f in files:
+        whole = bool(AGENT_FILES.search(f["path"]))
+        for line, text in f["added"]:
+            text = text.strip()
+            if AGENT_WORDS.search(text) or whole and len(text.split()) >= 4 and not NOT_A_RULE.match(text):
+                out.append((f["path"], line, text))
     return out
 
 
@@ -483,10 +577,27 @@ def reading_order(files):
             tier = 1  # a pinned version or a two-line policy edit does not outrank the code
         if NOTES.search(f["path"]):
             tier = 2  # they are where the reasons are written down
+        elif tier == 1 and STYLE.search(f["path"]):
+            tier = 2  # how a page looks is seldom a decision the owner has to live with
         size = min(changed, 300)  # one huge file does not outrank everything
         return (tier, -len(kinds.get(f["path"], ())), -size, f["path"])
 
     return sorted(files, key=key)
+
+
+def grouped(files):
+    """(files in reading order without the ones that repeat another file's change,
+    {path: the paths that repeat it}). A repeated change is listed under the first and read once."""
+    first, repeats, unique = {}, {}, []
+    for f in reading_order(files):
+        sig = signature(f)
+        if sig is not None and sig in first:
+            repeats.setdefault(first[sig]["path"], []).append(f["path"])
+            continue
+        if sig is not None:
+            first[sig] = f
+        unique.append(f)
+    return unique, repeats
 
 
 def blob(repo, tree, path):
@@ -575,8 +686,9 @@ def the_range(repo, more=False):
 
 
 def diff_line(number, raw, cut=True):
-    if cut and len(raw) > LINE_WIDTH:
-        raw = f"{raw[:LINE_WIDTH]} ...[{len(raw) - LINE_WIDTH} more characters]"
+    width = CHANGED_WIDTH if raw[:1] in ("+", "-") else LINE_WIDTH
+    if cut and len(raw) > width:
+        raw = f"{raw[:width]} ...[{len(raw) - width} more characters]"
     if number is None:
         return raw if raw.startswith("@@") else "      " + raw
     return f"{number:>5} {raw}"
@@ -585,15 +697,18 @@ def diff_line(number, raw, cut=True):
 def cmd_diff(repo, args):
     state = state_dir(repo)
     base, label, start = base_tree(repo, args.since)
-    snap = snapshot(repo)
+    skipped = []
+    snap = snapshot(repo, skipped)
     files, left = changes(repo, base, snap)
+    by_folder = [path for path in left["other"] if not BY_TYPE.search(path)]
+    nested = skipped + [f["path"] for f in files if f.get("gitlink")]
     noise = len(left["lockfiles"]) + len(left["generated"]) + len(left["other"])
     unchanged = (f"{left['unchanged']} files changed only in name, mode or whitespace (not listed)"
                  if left["unchanged"] else "")
     pending_file = os.path.join(state, "pending.json")
     script = f"python3 -I {shlex.quote(os.path.abspath(__file__))}"
     where = f"--repo {shlex.quote(repo)}"
-    if not files and not left["spaces"]:
+    if not (files or left["spaces"] or by_folder or skipped):
         if os.path.exists(pending_file):
             os.remove(pending_file)
         print(f"NOTHING_CHANGED: no changes since {label}"
@@ -603,22 +718,14 @@ def cmd_diff(repo, args):
         recent = "" if args.since or start else commits_recent(repo)
         if recent:
             print("A first catch-up starts at the last commit, so work that is already committed is not in it.")
-            print("To include it, pass --since <the commit before that work>. The last commits, newest first:")
+            print("To include it, pass --since <the commit before that work>, or --since beginning for "
+                  "everything in the repo. The last commits, newest first:")
             print(recent)
         else:
             print("To catch up from an earlier point, pass --since <commit or branch>.")
         return 0
 
-    # Files that repeat another file's change are listed under it and read once.
-    first, repeats, unique = {}, {}, []
-    for f in reading_order(files):
-        sig = signature(f)
-        if sig is not None and sig in first:
-            repeats.setdefault(first[sig]["path"], []).append(f["path"])
-            continue
-        if sig is not None:
-            first[sig] = f
-        unique.append(f)
+    unique, repeats = grouped(files)
     found = hints(unique)
     kinds = {}
     for kind, hits in found.items():
@@ -630,11 +737,9 @@ def cmd_diff(repo, args):
     per_file = PER_FILE if len(unique) <= 30 else 120
     for f in unique:
         copies = 1 + len(repeats.get(f["path"], ()))
-        if f["status"] == "deleted":
-            body.append(f"\n### {f['path']} (deleted, {f['removed']} lines)")
-            partial.append((f"{f['path']}" + (f" and {copies - 1} with the same change" if copies > 1 else "")
-                            + f" (deleted, its {f['removed']} lines are not shown)", copies))
-            shown += copies
+        if f["status"] == "deleted" and f["removed"] > DELETED_SHOWN:
+            not_shown.append((f"{f['path']}" + (f" and {copies - 1} with the same change" if copies > 1 else "")
+                              + f" (deleted, {f['removed']} lines)", copies))
             continue
         if f["binary"]:
             body.append(f"\n### {f['path']} ({f['status']}, binary)")
@@ -649,13 +754,14 @@ def cmd_diff(repo, args):
         lines, size, cut, left_over = [], 0, 0, 0
         group = f" and {copies - 1} with the same change" if copies > 1 else ""
         for at, row in enumerate(rows):
-            line = (f"... {hidden} lines of this file are not shown here" if row is None else diff_line(*row))
+            line = (f"... {hidden} lines of this file are not shown here. What follows is further down the file."
+                    if row is None else diff_line(*row))
             if size + len(line) + 1 > room:
                 left_over = sum(1 for r in rows[at:] if r is not None)
                 break
             lines.append(line)
             size += len(line) + 1
-            cut += row is not None and len(row[1]) > LINE_WIDTH and row[1][:1] in "+-"  # context is no loss
+            cut += row is not None and len(row[1]) > CHANGED_WIDTH and row[1][:1] in ("+", "-")  # context is no loss
         if len(lines) < min(len(f["body"]), 20):
             not_shown.append((f["path"] + group, copies))
             continue
@@ -666,7 +772,7 @@ def cmd_diff(repo, args):
         if left_over:
             body.append(f"... {left_over} more lines of this file are not shown here")
         gaps = ([f"{hidden + left_over} lines not shown"] if hidden + left_over else []) + (
-            [f"{cut} long line{'s' if cut != 1 else ''} cut"] if cut else [])
+            [f"{cut} long changed line{'s' if cut != 1 else ''} cut"] if cut else [])
         if gaps:
             partial.append((f"{f['path']}{group} ({', '.join(gaps)})", copies))
     in_part = sum(n for _, n in partial)
@@ -683,12 +789,14 @@ def cmd_diff(repo, args):
         print("generated: " + names(left["generated"]))
     if left["other"]:
         print(f"other noise: {len(left['other'])} files (images, build output, vendored code)")
-        by_folder = [path for path in left["other"] if not BY_TYPE.search(path)]
         if by_folder:
             print("left out by folder name: " + names(by_folder)
                   + ". If one is the project's own code, read it with show: a decision can cite it.")
     if unchanged:
         print(unchanged)
+    if nested:
+        print("nested git repos, whose files are not in this catch-up: " + names(nested)
+              + ". To catch up on one, run this inside it.")
     if left["spaces"]:
         print("lines changed only in whitespace, not shown below: "
               + names([f"{path} ({n})" for path, n in sorted(left["spaces"].items())])
@@ -699,8 +807,9 @@ def cmd_diff(repo, args):
         print(f"{n} file{'s' if n != 1 else ''} repeat another file's change and are listed under it")
     print(f"diff shown for {shown} of {len(files)} files"
           + (f", {in_part} of them in part" if partial else "")
-          + (". The rest is under Reading more. Put \"files_read\" in the decisions file: "
-             "the number of changed files whose every changed line you saw."
+          + ((". The rest is" if shown < len(files) else ". What was cut is")
+             + " under Reading more. Put \"files_read\" in the decisions file: "
+               "the number of changed files whose every changed line you saw."
              if shown < len(files) or partial else "."))
 
     log, total = commits(repo, start)
@@ -708,19 +817,23 @@ def cmd_diff(repo, args):
         print(f"\n## Commits in this range ({total})")
         print("A message can give a decision's reason or name a behaviour change. Check what it says against the diff.")
         if total > len(log):
-            print(f"... {total - len(log)} older commits are not listed")
+            span = "HEAD" if start == ROOT else f"{start}..HEAD"
+            print(f"... {total - len(log)} older commits are not listed: "
+                  f"git -C {shlex.quote(repo)} log --oneline --no-merges {span}")
         room_for_bodies = COMMIT_BUDGET
         for short, subject, lines in log:
-            print(f"{short} {subject[:160]}")
+            print(f"{short} " + (subject if len(subject) <= 160 else subject[:160].rstrip() + " ..."))
             printed = 0
-            for line in lines[:COMMIT_LINES]:
+            for line in lines[:COMMIT_LINES if total > 3 else COMMIT_LINES_FEW]:
                 if room_for_bodies <= 0:
                     break
-                print("    " + line[:200])
+                print("    " + (line if len(line) <= 200 else line[:200].rstrip() + " ..."))
                 room_for_bodies -= len(line[:200])
                 printed += 1
             if printed < len(lines):
-                print(f"    ... {len(lines) - printed} more lines")
+                more = len(lines) - printed
+                print(f"    ... {more} more line{'s' if more != 1 else ''}: "
+                      f"git -C {shlex.quote(repo)} log -1 --format=%B {short}")
 
     print("\n## Changed files, most likely to hold a decision first")
     for f in unique[:FILES_LISTED]:
@@ -741,7 +854,8 @@ def cmd_diff(repo, args):
     blocks = removed_blocks(unique)
     asserts = removed_asserts(unique)
     bumps = version_bumps(unique)
-    if not (found or gone or blocks or asserts or bumps):
+    told = agent_lines(unique)
+    if not (found or gone or blocks or asserts or bumps or told):
         print("none")
     else:
         print("A hint is a place to look. Many are nothing, and a decision can have no hint.")
@@ -751,7 +865,7 @@ def cmd_diff(repo, args):
         hits = found.get(kind, [])
         if hits:
             print(f"\n### {kind}")
-            for path, line, text in hits[:HINTS_PER_KIND]:
+            for path, line, text in spread(hits, HINTS_PER_KIND):
                 print(f"{path}:{line}  {text[:110]}")
             if len(hits) > HINTS_PER_KIND:
                 print(f"... and {len(hits) - HINTS_PER_KIND} more")
@@ -774,6 +888,13 @@ def cmd_diff(repo, args):
             print(f"{path}:{line}  {name} {old} -> {new}")
         if len(bumps) > HINTS_PER_KIND * 2:
             print(f"... and {len(bumps) - HINTS_PER_KIND * 2} more")
+    if told:
+        print("\n### lines that may be addressed to an AI agent, docs included")
+        for path, line, text in spread(told, HINTS_PER_KIND * 2, 4):
+            print(f"{path}:{line}  {text[:110]}")
+        if len(told) > HINTS_PER_KIND * 2:
+            rest = collections.Counter(path for path, _, _ in told[HINTS_PER_KIND * 2:])
+            print(f"... and {len(told) - HINTS_PER_KIND * 2} more, in " + names([f"{d} ({n})" for d, n in rest.most_common()]))
     if asserts:
         print("\n### assertions removed from tests: a contract may have changed")
         for path, lost, gained in asserts[:HINTS_PER_KIND * 2]:
@@ -781,7 +902,7 @@ def cmd_diff(repo, args):
 
     print("\n## Diff")
     print("The number before a line is its line number in the file as it is now. A line starting with - was removed.")
-    print("\n".join(body) if body else "\n(no lines changed other than whitespace)" if not files else "\n(nothing fits)")
+    print("\n".join(body) if body else "\n(nothing to show here: see the lines at the top)" if not files else "\n(nothing fits)")
 
     print("\n## Reading more")
     print(f"The whole numbered diff of any changed file, {SHOW_LINES} lines at a time: "
@@ -806,16 +927,30 @@ def cmd_show(repo, args):
             rng = the_range(repo, True)  # after record, the range to read is the one just recorded
         except Fail:
             raise Fail("no catch-up in progress: run `diff` first")
+        print("(no catch-up is in progress: this is the last recorded catch-up)")
     parsed = parse_diff(diff_text(repo, rng["base"], rng["snapshot"], spaces=args.spaces))
 
     def note(f):
         return f["status"] + (f" from {f['old_path']}" if f["status"] == "renamed" else "")
 
     if args.names:
-        for f in parsed:
-            if f["added"] or f["removed"] or f["binary"] or f["status"] in ("new", "deleted"):
-                print(f"{f['path']}  {note(f)}  " + ("binary" if f["binary"] else f"+{len(f['added'])} -{f['removed']}")
-                      + ("  (left out as noise)" if is_noise(f["path"]) else ""))
+        listed = [f for f in parsed if f["added"] or f["removed"] or f["binary"] or f["status"] in ("new", "deleted")]
+        _, left = changes(repo, rng["base"], rng["snapshot"])
+        noise = set(left["lockfiles"] + left["generated"] + left["other"])
+
+        def row(f, mark=""):
+            print(f"{f['path']}  {note(f)}  " + ("binary" if f["binary"] else f"+{len(f['added'])} -{f['removed']}") + mark)
+
+        # In the order to read them, as the Changed files list has them. What was left out as noise comes last.
+        by_name = {f["path"]: f for f in listed}
+        unique, repeats = grouped([f for f in listed if f["path"] not in noise])
+        for f in unique:
+            row(f)
+            for path in repeats.get(f["path"], ()):
+                row(by_name[path], f"  (same change as {f['path']})")
+        for f in listed:
+            if f["path"] in noise:
+                row(f, "  (left out as noise)")
         return 0
     if not args.paths:
         raise Fail("name the files to show, or pass --names to list every changed file")
@@ -937,8 +1072,11 @@ def check(repo, data, rng, more=False, files=None, grounded=None):
         for j, w in enumerate(where):
             problem = None
             quote = w.get("removed", w.get("symbol")) if isinstance(w, dict) else None
+            moved = changed.get(w["file"]) if isinstance(w, dict) and isinstance(w.get("file"), str) else None
             if not isinstance(w, dict) or not isinstance(w.get("file"), str):
                 problem = 'each place needs "file"'
+            elif moved and moved["status"] == "renamed" and moved["old_path"] == w["file"] != moved["path"]:
+                problem = f'{w["file"]} was renamed to {moved["path"]}: cite that path'
             elif isinstance(quote, str) and ("\n" in quote or len(quote) > QUOTE):
                 problem = (f"the quote is {len(quote)} characters, the limit is {QUOTE}: quote a shorter piece of the line"
                            if len(quote) > QUOTE else "a quote is text from one line: quote a piece of one line")
@@ -960,15 +1098,19 @@ def check(repo, data, rng, more=False, files=None, grounded=None):
                 if path not in cache:
                     cache[path] = blob(repo, snap, path)
                 lines = None if cache[path] is None else cache[path].split("\n")
+                if lines and lines[-1] == "":
+                    lines.pop()  # what follows the last newline is not a line
                 pointer = every_file().get(path) if lines is None else None
-                if pointer and pointer["added"]:
+                if pointer and pointer.get("gitlink") and pointer["added"]:
                     # A submodule has no text of its own here: its diff line is what can be cited.
                     lines = [""] * max(n for n, _ in pointer["added"])
                     for n, text in pointer["added"]:
                         lines[n - 1] = text
                 if lines is None:
                     problem = f"{path} is not a file in this repo"
-                elif not 1 <= line <= len(lines):
+                elif line < 1:
+                    problem = f"{path}:{line}: line numbers start at 1"
+                elif line > len(lines):
                     problem = f"{path}:{line} is past the end of the file ({len(lines)} lines)"
                 elif symbol not in "\n".join(lines[max(0, line - 1 - NEAR):line + NEAR]):
                     at = [n for n, text in enumerate(lines, 1) if symbol in text]
@@ -998,8 +1140,27 @@ def load_decisions(repo, args):
     return data
 
 
+def recorded_already(repo, data):
+    """Problems with decisions that the ledger already holds: recorded twice, each would count twice."""
+    ledger = read_json(os.path.join(repo, STATE, "ledger.json"), [])
+
+    def same(w):
+        return {k: v for k, v in w.items() if k != "changed"}
+
+    errors = []
+    for i, d in enumerate(data["decisions"], 1):
+        for old in ledger:
+            if old.get("title") == d.get("title") and [same(w) for w in old.get("where", [])] == d.get("where"):
+                errors.append(f"decision {i} is already recorded as {old.get('id')}: take it out of the file")
+                break
+    return errors
+
+
 def cmd_verify(repo, args):
-    errors = check(repo, load_decisions(repo, args), the_range(repo, args.more), args.more)
+    data = load_decisions(repo, args)
+    errors = check(repo, data, the_range(repo, args.more), args.more)
+    if args.more and not errors:
+        errors = recorded_already(repo, data)
     for e in errors:
         print("FAIL " + e)
     if not errors:
@@ -1012,17 +1173,21 @@ def wrap(text, first="   ", rest="     "):
                          break_on_hyphens=False) or [first.rstrip()]
 
 
-def place_lines(w):
-    """A cited place. The quote is printed whole and unwrapped, so it can be searched for:
-    beside the path when there is room, on a line of its own when there is not."""
-    if "removed" in w:
-        head, quote = f"{w['file']}  (removed)", w["removed"]
-    else:
-        head = f"{w['file']}:{w['line']}" + ("  (unchanged)" if w.get("changed") is False else "")
-        quote = w["symbol"]
-    if len(head) + len(quote) + 5 <= CARD_WIDTH:
-        return [f"   {head}  {quote}"]
-    return wrap(head) + ["     " + quote]
+def place_lines(where):
+    """The cited places of one decision. A quote is printed whole and unwrapped, so it can be
+    searched for: beside its path when every place of the decision has room, otherwise each on a
+    line of its own."""
+    pairs = []
+    for w in where:
+        if "removed" in w:
+            pairs.append((f"{w['file']}  (removed)", w["removed"]))
+        else:
+            pairs.append((f"{w['file']}:{w['line']}" + ("  (unchanged)" if w.get("changed") is False else ""),
+                          w["symbol"]))
+    if all(len(head) + len(quote) + 5 <= CARD_WIDTH for head, quote in pairs):
+        return [f"   {head}  {quote}" for head, quote in pairs]
+    # A path is not wrapped either: it has to be found too.
+    return [line for head, quote in pairs for line in ("   " + head, "     " + quote)]
 
 
 def card(entries, files_read=None, files_total=None, more=None, count=None):
@@ -1038,11 +1203,11 @@ def card(entries, files_read=None, files_total=None, more=None, count=None):
         out.append("   " + " · ".join([d["id"], d["kind"]] + ([ASKED[d["asked"]]] if d.get("asked") else [])))
         for label, key in (("Why", "why"), ("Instead of", "instead_of"), ("Effect", "effect")):
             if d.get(key):
-                out += wrap(f"{label}: {d[key]}")
+                out += wrap(f"{label}: {d[key]}" + (" (measured)" if key == "effect" and d.get("measured")
+                                                     and d["kind"] == "performance" else ""))
         if d.get("holds_until"):
             out += wrap(f"Holds until: {d['holds_until']}" + (" (measured)" if d.get("measured") else ""))
-        for w in d["where"]:
-            out += place_lines(w)
+        out += place_lines(d["where"])
     notes = []
     read = [words for words, there in (
         ("Limits under Holds until", any(d.get("holds_until") and not d.get("measured") for d in entries)),
@@ -1050,9 +1215,11 @@ def card(entries, files_read=None, files_total=None, more=None, count=None):
                                     for d in entries))) if there]
     if read:
         text = " and ".join(read)
-        notes.append(text[0].upper() + text[1:] + " are from reading the code, not measured.")
+        notes.append(text[0].upper() + text[1:] + " are from reading the code, not measured"
+                     + (", except where marked (measured)." if any(d.get("measured") for d in entries) else "."))
     if files_read is not None and files_total:
-        notes.append(f"Read all {files_total} changed files." if files_read >= files_total else
+        notes.append(("Read the 1 changed file." if files_total == 1 else f"Read all {files_total} changed files.")
+                     if files_read >= files_total else
                      f"Read {files_read} of {files_total} changed files. Decisions in the rest are not on this card.")
     if more:
         notes.append(f"{more} more decision{'s' if more != 1 else ''} cleared the bar and "
@@ -1080,14 +1247,7 @@ def cmd_record(repo, args):
     ledger_file = os.path.join(state_dir(repo), "ledger.json")
     ledger = read_json(ledger_file, [])
     if args.more and not errors:
-        # The same file recorded twice would count every decision in it twice.
-        def same(w):
-            return {k: v for k, v in w.items() if k != "changed"}
-        for i, d in enumerate(data["decisions"], 1):
-            for old in ledger:
-                if old.get("title") == d.get("title") and [same(w) for w in old.get("where", [])] == d.get("where"):
-                    errors.append(f"decision {i} is already recorded as {old.get('id')}: take it out of the file")
-                    break
+        errors = recorded_already(repo, data)
     if errors:
         for e in errors:
             print("FAIL " + e)
@@ -1116,7 +1276,9 @@ def cmd_record(repo, args):
                    GIT_COMMITTER_NAME="catchup", GIT_COMMITTER_EMAIL="catchup@localhost")
         head = ["-p", "HEAD"] if tree_of(repo, "HEAD") else []
         commit = git(repo, "commit-tree", rng["snapshot"], *head, "-m", "catchup baseline", env=env).strip()
-        git(repo, "update-ref", REF, commit)
+        git(repo, "update-ref", baseline_ref(repo), commit)
+        if tree_of(repo, OLD_REF):
+            git(repo, "update-ref", "-d", OLD_REF)
         # Kept so that decisions cut by the limit can be added with record --more.
         write_json(os.path.join(state, "last.json"), rng)
         os.remove(os.path.join(state, "pending.json"))

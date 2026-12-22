@@ -1,6 +1,6 @@
 {
   "name": "catchup",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "After an AI session, see the design, algorithm, performance and scalability decisions it made in your repo, each one checked against the code it changed.",
   "author": {
     "name": "Anh Nguyen",

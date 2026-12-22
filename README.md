@@ -5,22 +5,30 @@
   </picture>
 </h1>
 
-<p align="center"><b>See the decisions an AI made in your code, each one checked against the code it changed.</b></p>
+<p align="center"><b>Understand the code your AI wrote. Catchup lists what it decided for you, and shows you the line.</b></p>
 
 <p align="center">
-  <a href="https://anh-nguyenn.github.io/Catchup/"><b>Website: try the card and see how to use it</b></a>
+  <a href="https://anh-nguyenn.github.io/Catchup/"><b>Website: click through a real example</b></a>
   &nbsp;·&nbsp; <a href="#install">Install</a>
   &nbsp;·&nbsp; <a href="#how-it-works">How it works</a>
-  &nbsp;·&nbsp; <a href="#limits">Limits</a>
+  &nbsp;·&nbsp; <a href="#what-it-cannot-tell-you">What it cannot tell you</a>
 </p>
 
-You ask an agent to make one function faster. It adds a cache, swaps an algorithm and rewrites a query you never mentioned. The code works, and you now own three decisions you did not make.
+AI can build a feature faster than you can read it. The code works, but the choices inside it are not yours. That makes it hard to explain, hard to fix, and hard to learn from.
 
-Catchup is a skill for coding agents. After a session it reads what changed, picks the few decisions that matter, and gives you a short card: what was decided, what it ruled out, what it costs, where it stops working, and the exact lines to read.
+Catchup is a free add-on (a "skill") for AI coding tools such as Claude Code. When your AI has finished changing your code, type `/catchup`. You get a short list of the choices it made, in plain words:
 
-## A catch-up
+- **what** it chose, and whether you asked for it
+- **why**, when a reason is written down
+- **what else** it could have done
+- **what it costs**, and when it stops working
+- **the exact lines** to read, so you can check it yourself
 
-The owner asked for one thing: "make top_players faster". This is the card, as the script printed it on the test repo used to develop Catchup:
+Each choice is a small lesson in how your own project works. Read a few after every session and you keep up with what the AI builds, and you learn the ideas behind it as you go.
+
+## An example
+
+Someone asked their AI for one thing: "make top_players faster". This is what Catchup printed, on the small test project used to build Catchup:
 
 ```
 3 decisions in this catch-up, 1 you didn't ask for
@@ -56,13 +64,27 @@ Limits under Holds until and performance effects are from reading the code, not 
 Not yet understood: 3 of 3 decisions in this repo.
 ```
 
+In plain words: to make the list faster, the AI now remembers the answer for 30 seconds, so the board can be a little out of date. It changed how the top players are picked, which still reads every player. And it sped up a second function that nobody asked about.
+
+How to read a decision:
+
+| On the card | What it means |
+|---|---|
+| `how it did what you asked` | You named the goal, and the AI picked this way to reach it. The other tags are `you asked for this` and `not asked`. |
+| `Why` | The reason, when one is written down. |
+| `Instead of` | What the AI could have done instead. |
+| `Effect` | What you or your users will notice. |
+| `Holds until` | When the choice stops working, written as something you can check. |
+| `file:line  text` | The proof: that text is at that line of your code. `(unchanged)` marks older code the choice relies on, and `(removed)` marks a line that was deleted. |
+| `Not yet understood` | How many decisions you have not ticked off yet. |
+
 ## Install
 
 ```
 npx skills add anh-nguyenn/Catchup
 ```
 
-Then type `/catchup` in your agent after it has changed your code. It needs `git` and `python3` (3.9 or newer), and nothing else.
+You need `git` and Python 3.9 or newer, and nothing else. It is tested with Claude Code. It also installs for Cursor, Codex and others, which are not tested yet.
 
 As a Claude Code plugin:
 
@@ -75,49 +97,68 @@ Installed as a plugin, the command carries the plugin's name: `/catchup:catchup`
 
 ## Use
 
+**1. Ask for a catch-up** when your AI has finished changing your code.
+
 ```
-/catchup                    # everything since the last catch-up, committed or not
-/catchup since main         # everything since a branch, tag or commit
+/catchup                        # everything since your last catch-up, saved to git or not
+/catchup since main             # everything since a branch, a tag or a commit
+/catchup since the beginning    # the whole project: best on a small or new one
 ```
 
-The first catch-up in a repo starts at your last commit. If the agent has already committed its work, use the second form and name the commit or branch it started from.
+The first time, `/catchup` starts at your last commit. If the AI has already committed its work, use the second form and name where it started.
 
-Ask about any decision by its id ("walk me through D2"). Tell the agent when you understand one, and it is ticked off. The count of what you have not yet understood carries over between sessions.
+**2. Ask about anything you do not follow.** Each decision has an id, so you can say "walk me through D2" and the AI explains it using your code.
+
+**3. Say what you understood.** Tell the AI "I understand D1" and it is ticked off. The count of what you have not understood yet carries over to next time.
 
 ## What it looks for
 
-| Kind | What it covers |
+| Kind | In plain words |
 |---|---|
-| design | What the parts are, what crosses between them, where state lives, how failure is handled |
-| algorithm | The algorithm or data structure chosen, its complexity, the inputs it assumes |
-| performance | Work added or removed on a hot path: caching, batching, copying, extra queries |
-| scalability | What stops working with more data, more users or more than one machine |
-| data | Schema, stored formats, migrations |
-| dependency | A library or service added, replaced or removed |
+| design | How the code is split up, where data lives, what happens when something fails |
+| algorithm | The method it picked to solve a problem, and the inputs it assumes |
+| performance | What makes the code faster or slower, like caching or extra database calls |
+| scalability | What breaks with more data, more users or more than one server |
+| data | What gets stored, and in what shape |
+| dependency | A library, service or tool it added, swapped, removed or moved to a new major version |
 | security | Who can do what, what is trusted, what is exposed |
-| behavior | What a user or caller sees differently |
+| behavior | What your users will see change |
 
-It works on any language, because the agent reads the diff and the script only handles git and line numbers.
+It works with any programming language.
 
 ## How it works
 
-- **A script finds what changed.** It compares your working tree with the last catch-up, including uncommitted and new files. It leaves out lockfiles, generated files, images and folders named like build output (`build`, `dist`, `vendor`), and it tells the agent which files it left out by folder name, since such a folder can hold your own code. It ignores renames and whitespace, but names the code files where a line changed only its indentation, because in Python or YAML that changes what the code does. It never touches your index, your files or your branch.
-- **The agent picks at most 7 decisions.** A decision is a choice a competent engineer could have made another way, where the difference matters later. Renames, formatting and tests are not decisions. A session with nothing worth knowing gets an empty card.
-- **The script checks every citation.** Each decision must quote text from a line this catch-up added or removed. The quoted text has to be within 3 lines of the line it cites, and when it sits on the cited line, that line itself must have changed. If the file, the line or the text is wrong, the decision is refused and the agent has to fix or drop it.
-- **Algorithm and scalability decisions must say where they stop holding,** as something you could check. The card says such limits come from reading the code, unless the agent marks one as measured, which the skill allows only when the diff contains a benchmark.
-- **The card says what it did not cover.** On a range too big to read whole, it prints how many of the changed files were read. When more than 7 decisions clear the bar, it prints how many were left out, and you can ask for them.
-- **A ledger remembers what you have understood,** in `.catchup/ledger.json`.
+1. **A small program finds what changed.** It compares your project with the last catch-up, including work you have not saved to git yet. It skips noise such as lockfiles, generated files and images.
+2. **The AI picks at most 7 decisions.** A decision is a choice that could reasonably have gone another way, where the difference will matter later. Renames, formatting and tests are not decisions. If nothing is worth knowing, the card is empty.
+3. **The program checks every decision.** Each one must quote a line that this change really added or removed. If the file, the line or the text is wrong, the decision is refused. The AI has to fix it or drop it before you see anything.
+4. **The card says what it did not cover.** On a change too big to read whole, it says how many files were read. When more than 7 decisions matter, it says how many were left out, and you can ask for them.
+5. **It remembers what you have understood,** so you always know what is left.
 
-Everything stays on your machine. `.catchup/` is added to the repo's local git exclude list, so it never shows up in your commits. The only other things the script writes are the git objects of a snapshot of your working tree and a private git ref, `refs/worktree/catchup/baseline`, that marks where the next catch-up starts. Each git worktree has its own. Catchup sends no telemetry.
+Everything stays on your computer, and Catchup sends nothing anywhere.
 
-## Limits
+<details>
+<summary>Details for developers</summary>
 
-- The check proves a decision points at real, changed code. It does not prove the agent's reading of that code is right.
-- Performance and scale claims come from reading, not from running anything. Treat "holds until" as a place to look, and measure before you rely on it.
-- What counts as a decision is the agent's judgment. Two runs on the same diff can word things differently or pick a different kind.
-- It can miss things. In the last trial round, on 8 real commit ranges from three open-source projects, separate AI reviewers checked every card: of 42 decisions, 37 were right, 5 partly right and none wrong, and every card left out at least one decision the reviewer thought the owner should know (2 major and 12 minor in all).
-- A range of hundreds of files is read in part. Catch up after each session, when the range is small.
-- Tested on macOS and Linux. Windows is untested.
+- The script never touches your index, your files or your branch. It reads the working tree through a copy of the index.
+- It leaves out lockfiles, generated files, images and folders named like build output (`build`, `dist`, `vendor`). Such a folder can hold your own code, so it tells the agent which files it left out by folder name.
+- It ignores renames and whitespace, but names the code files where a line changed only its indentation, because in Python or YAML that changes what the code does.
+- A quote has to be within 3 lines of the line it cites. When it sits on the cited line, that line itself must have changed.
+- Algorithm and scalability decisions must say where they stop holding. The card says such limits come from reading the code, unless the agent marks one as measured, which the skill allows only when the change contains a benchmark.
+- A git repo inside your repo (a nested repo or a submodule) is named, and its files are not part of the catch-up.
+- State lives in `.catchup/`, which is added to the repo's local git exclude list, so it never shows up in your commits. `.catchup/ledger.json` holds the decisions and what you have understood.
+- The only other things it writes are the git objects of a snapshot of your working tree and one git ref, `refs/catchup/baseline`, that marks where the next catch-up starts. A linked git worktree gets its own under `refs/catchup/worktrees/`.
+
+</details>
+
+## What it cannot tell you
+
+- **Whether the AI read the code correctly.** The proof shows that a decision points at a real line that changed. It does not show that the explanation is right.
+- **How fast or how big.** Speed and scale limits come from reading the code, not from running it. Test before you rely on one.
+- **The same answer every time.** What counts as a decision is the AI's judgment. Two runs on the same change can word things differently.
+- **Everything.** It can miss things. In the last trial round (version 0.2.0), on 8 real changes from three open-source projects, separate AI reviewers checked every card. Of 41 decisions, 38 were right, 3 partly right and none wrong. Every card still left out at least one decision the reviewer thought worth knowing (2 major and 13 minor in all).
+- **A very large change, in full.** Hundreds of files are read only in part, and the card says how much. Catch up often, while changes are small.
+
+Tested on macOS and Linux. Windows is untested.
 
 ## Develop
 
