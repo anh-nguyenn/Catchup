@@ -57,8 +57,6 @@
   /* A button is a frame with a darker lip along its bottom edge. Pressed, the lip is gone. */
   --button: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' shape-rendering='crispEdges'%3E%3Cpath fill='%23ff004d' d='M2 1h5v1h-5zM1 2h7v4h-7z'/%3E%3Cpath fill='%237e2553' d='M1 6h7v1h-7zM2 7h5v1h-5z'/%3E%3Cpath fill='%23000000' d='M2 0h5v1h-5zM1 1h1v1h-1zM7 1h1v1h-1zM0 2h1v5h-1zM8 2h1v5h-1zM1 7h1v1h-1zM7 7h1v1h-1zM2 8h5v1h-5z'/%3E%3C/svg%3E");
   --button-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' shape-rendering='crispEdges'%3E%3Cpath fill='%23ff004d' d='M2 1h5v1h-5zM1 2h7v5h-7zM2 7h5v1h-5z'/%3E%3Cpath fill='%23000000' d='M2 0h5v1h-5zM1 1h1v1h-1zM7 1h1v1h-1zM0 2h1v5h-1zM8 2h1v5h-1zM1 7h1v1h-1zM7 7h1v1h-1zM2 8h5v1h-5z'/%3E%3C/svg%3E");
-  --button-cream: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff1e8' d='M2 1h5v1h-5zM1 2h7v4h-7z'/%3E%3Cpath fill='%23c2c3c7' d='M1 6h7v1h-7zM2 7h5v1h-5z'/%3E%3Cpath fill='%23000000' d='M2 0h5v1h-5zM1 1h1v1h-1zM7 1h1v1h-1zM0 2h1v5h-1zM8 2h1v5h-1zM1 7h1v1h-1zM7 7h1v1h-1zM2 8h5v1h-5z'/%3E%3C/svg%3E");
-  --button-cream-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff1e8' d='M2 1h5v1h-5zM1 2h7v5h-7zM2 7h5v1h-5z'/%3E%3Cpath fill='%23000000' d='M2 0h5v1h-5zM1 1h1v1h-1zM7 1h1v1h-1zM0 2h1v5h-1zM8 2h1v5h-1zM1 7h1v1h-1zM7 7h1v1h-1zM2 8h5v1h-5z'/%3E%3C/svg%3E");
 }
 
 *,
@@ -447,7 +445,7 @@ code {
 }
 
 .band-cream a:hover {
-  color: var(--red);
+  color: var(--plum); /* red on cream is 3.55:1; plum is 8.35:1 */
 }
 
 .band-cream :focus-visible {

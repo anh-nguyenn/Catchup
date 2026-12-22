@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Catchup: see what your coding agent decided</title>
-<meta name="description" content="Catchup is a skill for coding agents. After a session it lists the design, algorithm, performance and scalability decisions the agent made in your repo, each one checked against a line it changed.">
+<title>Catchup: see what your AI decided in your code</title>
+<meta name="description" content="Catchup lists the decisions your AI made in your code, each with the exact line to check. A free skill for Claude Code and other AI coding tools.">
 <meta name="theme-color" content="#1d2b53">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://anh-nguyenn.github.io/Catchup/">
-<meta property="og:title" content="Catchup: see what your coding agent decided">
-<meta property="og:description" content="You asked for one thing. The agent decided three. Catchup lists the decisions and checks each one against a line the session changed.">
+<meta property="og:title" content="Catchup: see what your AI decided in your code">
+<meta property="og:description" content="You asked for one thing. Your AI decided three. Catchup lists the decisions and shows the exact line for each.">
 <meta property="og:image" content="https://anh-nguyenn.github.io/Catchup/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.png" type="image/png">
@@ -28,7 +28,7 @@
   </a>
   <nav aria-label="Sections">
     <ul>
-      <li class="wide"><a href="#card">The card</a></li>
+      <li class="wide"><a href="#card">See an example</a></li>
       <li><a href="#use">How to use it</a></li>
       <li class="wide"><a href="#kinds">What it finds</a></li>
       <li><a href="https://github.com/anh-nguyenn/Catchup">GitHub</a></li>
@@ -39,29 +39,29 @@
 <main id="main">
 
 <section class="wrap hero">
-  <h1>You asked for one thing.<br>The agent decided three.</h1>
-  <p class="lead">Catchup is a skill for coding agents. After a session, it lists the decisions the agent made in your repo and checks each one against a line it changed.</p>
+  <h1>You asked for one thing.<br>Your AI decided three.</h1>
+  <p class="lead">Catchup lists the decisions your AI made in your code. Each one shows the exact line, so you can check it.</p>
 
   <div class="panel tally">
     <img class="mascot" src="img/bottle.png" width="32" height="32" alt="">
     <p class="typed"><span>You typed</span> <code>make top_players faster</code></p>
     <dl class="score">
       <div><dt>You asked for</dt><dd data-count="1">1</dd></div>
-      <div><dt>Agent decided</dt><dd data-count="3">3</dd></div>
+      <div><dt>AI decided</dt><dd data-count="3">3</dd></div>
       <div><dt>Never asked for</dt><dd data-count="1">1</dd></div>
     </dl>
   </div>
 
   <div class="install">
     <span class="command"><code id="cmd-top">npx skills add <span class="nb">anh-nguyenn/Catchup</span></code><button class="btn" type="button" data-copy="cmd-top">Copy</button></span>
-    <span class="then">then type <code>/catchup</code> in your agent. <a href="#card">See the card it printed</a></span>
+    <span class="then">then type <code>/catchup</code> in your AI tool. <a href="#card">See an example</a></span>
   </div>
 </section>
 
 <section class="band band-flush" id="card">
   <div class="wrap">
-    <h2>Every decision points at a line it changed</h2>
-    <p class="intro">This is the card Catchup printed for that request, on the small test repo used to build it. Pick a decision and the diff marks the lines it cites. Then try the made-up one, and watch the script refuse it.</p>
+    <h2>Every decision comes with proof</h2>
+    <p class="intro">This is the card Catchup printed for that request, on a small test project. Click a decision to see its lines in the code. Then try the fake one and watch it get refused.</p>
   </div>
 
   <div class="wrap">
@@ -129,12 +129,12 @@
         </div>
 
         <div class="panel fake">
-          <p>Now hand the script a decision that is not true:</p>
+          <p>Now try a decision that is not true:</p>
           <button class="pick" type="button" aria-pressed="false" data-lines="s25" data-verdict="refused">
             <span class="title">add_score clears the cache when a score changes</span>
             <span class="tags">board/scores.py:25  _TOP_CACHE.clear()</span>
           </button>
-          <a class="jump" href="#evidence">See what the script said</a>
+          <a class="jump" href="#evidence">See what happened</a>
         </div>
       </div>
 
@@ -146,7 +146,7 @@
         <div class="verdict panel panel-refused" id="v-refused" hidden>
           <strong>Refused</strong>
           <p class="said">FAIL decision 1 (add_score clears the cache when a score ...): "_TOP_CACHE.clear()" is not within 3 lines of board/scores.py:25; it is nowhere in the file</p>
-          <p>The agent has to fix the decision or drop it before you see the card.</p>
+          <p>The AI has to fix it or drop it before you see anything.</p>
         </div>
         <div class="diff">
           <div class="diff-bar">
@@ -154,7 +154,7 @@
             <button class="next" type="button" hidden>Next marked line</button>
             <a class="jump" href="#the-card">Back to the card</a>
           </div>
-          <div class="diff-scroll" tabindex="0" role="region" aria-label="What the session changed">
+          <div class="diff-scroll" tabindex="0" role="region" aria-label="What the AI changed">
           <div class="file">
           <p class="file-name">board/scores.py</p>
           <div class="lines">
@@ -239,12 +239,12 @@
   <div class="wrap">
     <h3 class="fields-title">How to read a decision</h3>
     <dl class="fields">
-      <div><dt>how it did what you asked</dt><dd>When the agent saw your request, each decision is tagged: you asked for it, it was the agent's way of reaching a goal you set, or you never asked.</dd></div>
-      <div><dt>Instead of</dt><dd>The other way a competent engineer could have gone. With no other way, it is not a decision.</dd></div>
+      <div><dt>how it did what you asked</dt><dd>Did you ask for this? The tag says yes, no, or that it is how the AI did what you asked.</dd></div>
+      <div><dt>Instead of</dt><dd>What the AI could have done instead. If there was no other way, it is not a decision.</dd></div>
       <div><dt>Effect</dt><dd>What you or your users will notice.</dd></div>
-      <div><dt>Holds until</dt><dd>Where the choice stops working, as something you could check. Algorithm and scalability decisions must have one.</dd></div>
-      <div><dt>file:line  quoted text</dt><dd>The script found that text within 3 lines of that line. At least one place in every decision is a line the session added or removed. A place marked (unchanged) is older code the decision leans on.</dd></div>
-      <div><dt>Not yet understood</dt><dd>A count that carries over between sessions, until you tell the agent a decision makes sense.</dd></div>
+      <div><dt>Holds until</dt><dd>When the choice stops working, written as something you can check.</dd></div>
+      <div><dt>file:line  quoted text</dt><dd>The proof: that text is at that line, give or take 3 lines. At least one line per decision is one the AI changed. (unchanged) marks older code it relies on.</dd></div>
+      <div><dt>Not yet understood</dt><dd>How many decisions you have not ticked off yet. The count carries over to next time.</dd></div>
     </dl>
   </div>
 </section>
@@ -257,7 +257,7 @@
         <div class="step">
           <div>
             <h3>Install the skill</h3>
-            <p>It needs git and Python 3.9 or newer, and nothing else. It is tested with Claude Code. The installer also puts it where Cursor, Codex and other agents look for skills.</p>
+            <p>You need git and Python 3.9 or newer. It is tested with Claude Code. It also installs for Cursor, Codex and others, which are not tested yet.</p>
           </div>
           <div class="typing">
             <span class="command"><code id="cmd-use">npx skills add <span class="nb">anh-nguyenn/Catchup</span></code><button class="btn" type="button" data-copy="cmd-use">Copy</button></span>
@@ -274,12 +274,12 @@
         <div class="step">
           <div>
             <h3>Ask for a catch-up</h3>
-            <p>Type it when the agent has finished changing your code. You get everything since your last catch-up, committed or not. The first one starts at your last commit. Lockfiles, generated files and build output are left out.</p>
+            <p>Type it when your AI has finished changing your code. You get everything since your last catch-up, committed or not. The first time, it starts at your last commit.</p>
           </div>
           <div class="typing">
             <span class="command plain"><code>/catchup</code></span>
             <span class="command plain"><code>/catchup since main</code></span>
-            <p class="note">The second form starts from any branch, tag or commit. Use it the first time if the agent already committed its work.</p>
+            <p class="note">The second form starts from a branch, tag or commit. Use it the first time if your AI already committed its work.</p>
           </div>
         </div>
       </li>
@@ -287,7 +287,7 @@
         <div class="step">
           <div>
             <h3>Say what you understood</h3>
-            <p>Ask about any decision by its id. When one makes sense, tell the agent, and it is ticked off the count at the bottom of the card.</p>
+            <p>Ask about any decision by its id, like D2. When one makes sense, say so, and it is ticked off.</p>
           </div>
           <div class="typing">
             <span class="command plain"><code>walk me through D2</code></span>
@@ -301,17 +301,17 @@
 
 <section class="band" id="kinds">
   <div class="wrap">
-    <h2>Eight kinds of decision</h2>
-    <p class="intro">It works on any language. The agent reads the diff, and the script only handles git and line numbers.</p>
+    <h2>Eight things it looks for</h2>
+    <p class="intro">It works with any programming language.</p>
     <ul class="kinds">
-      <li><img src="img/kind-design.png" width="16" height="16" alt=""><h3>Design</h3><p>What the parts are, what crosses between them, where state lives, how failure is handled.</p></li>
-      <li><img src="img/kind-algorithm.png" width="16" height="16" alt=""><h3>Algorithm</h3><p>The algorithm or data structure chosen, its complexity, the inputs it assumes.</p></li>
-      <li><img src="img/kind-performance.png" width="16" height="16" alt=""><h3>Performance</h3><p>Work added or removed on a hot path: caching, batching, copying, extra queries.</p></li>
-      <li><img src="img/kind-scalability.png" width="16" height="16" alt=""><h3>Scalability</h3><p>What stops working with more data, more users or more than one machine.</p></li>
-      <li><img src="img/kind-data.png" width="16" height="16" alt=""><h3>Data</h3><p>Schema, stored formats, migrations.</p></li>
-      <li><img src="img/kind-dependency.png" width="16" height="16" alt=""><h3>Dependency</h3><p>A library or service added, replaced or removed.</p></li>
+      <li><img src="img/kind-design.png" width="16" height="16" alt=""><h3>Design</h3><p>How the code is split up, where data lives, what happens when something fails.</p></li>
+      <li><img src="img/kind-algorithm.png" width="16" height="16" alt=""><h3>Algorithm</h3><p>The method it picked to solve a problem, and the inputs it assumes.</p></li>
+      <li><img src="img/kind-performance.png" width="16" height="16" alt=""><h3>Performance</h3><p>What makes the code faster or slower, like caching or extra database calls.</p></li>
+      <li><img src="img/kind-scalability.png" width="16" height="16" alt=""><h3>Scalability</h3><p>What breaks with more data, more users or more than one server.</p></li>
+      <li><img src="img/kind-data.png" width="16" height="16" alt=""><h3>Data</h3><p>What gets stored, and in what shape.</p></li>
+      <li><img src="img/kind-dependency.png" width="16" height="16" alt=""><h3>Dependency</h3><p>A library or service it added, swapped or removed.</p></li>
       <li><img src="img/kind-security.png" width="16" height="16" alt=""><h3>Security</h3><p>Who can do what, what is trusted, what is exposed.</p></li>
-      <li><img src="img/kind-behavior.png" width="16" height="16" alt=""><h3>Behavior</h3><p>What a user or caller sees differently.</p></li>
+      <li><img src="img/kind-behavior.png" width="16" height="16" alt=""><h3>Behavior</h3><p>What your users will see change.</p></li>
     </ul>
   </div>
 </section>
@@ -320,10 +320,10 @@
   <div class="wrap">
     <h2>What it cannot tell you</h2>
     <ul class="limits">
-      <li>The check proves a decision points at real, changed code. It does not prove the agent read that code correctly.</li>
-      <li>Performance and scale limits come from reading the code, not from running it. Measure before you rely on one.</li>
-      <li>It can miss things. In the last trial round, on 8 real commit ranges from three open-source projects, separate AI reviewers checked every card: of 42 decisions, 37 were right, 5 partly right and none wrong, and every card left out at least one decision the reviewer thought the owner should know (2 major and 12 minor in all).</li>
-      <li>A range of hundreds of files is read in part, and the card says how many. Catch up after each session, while the range is small.</li>
+      <li>The proof shows the line is real and was changed. It does not show that the AI read the code correctly.</li>
+      <li>Speed and scale limits come from reading the code, not running it. Test before you rely on one.</li>
+      <li>It can miss things. On 8 real changes from three open-source projects, AI reviewers found 37 of 42 decisions right, 5 partly right and none wrong. Every card still missed at least one decision worth knowing.</li>
+      <li>Very large changes are read only in part, and the card says how much. Catch up often, while changes are small.</li>
     </ul>
   </div>
 </section>
@@ -332,11 +332,11 @@
 
 <footer class="band band-black close">
   <div class="wrap">
-    <h2>Find out what your agent decided.</h2>
+    <h2>Find out what your AI decided.</h2>
     <div class="install">
       <span class="command"><code id="cmd-end">npx skills add <span class="nb">anh-nguyenn/Catchup</span></code><button class="btn" type="button" data-copy="cmd-end">Copy</button></span>
     </div>
-    <p class="small">Free and open source under the MIT licence. The script is one Python file that runs git on your machine. It sends nothing anywhere.</p>
+    <p class="small">Free and open source (MIT). It runs on your machine and sends nothing anywhere.</p>
     <div class="foot">
       <a class="brand" href="./">
         <img src="img/bottle.png" width="32" height="32" alt="">
